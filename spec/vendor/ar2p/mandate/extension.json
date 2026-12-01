@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ar2p.dev/mandate/extension.json",
+  "name": "dev.ar2p.spending_mandate",
+  "version": "2026-12-01",
+  "title": "Spending Mandate Extension",
+  "description": "Extends checkout so the platform can send, at complete_checkout, a platform-signed purchase authorization derived from the buyer's spending mandate.",
+  "requires": {
+    "protocol": { "min": "2026-08-25" },
+    "capabilities": { "dev.ucp.shopping.checkout": { "min": "2026-08-25" } }
+  },
+  "$defs": {
+    "compact_jws": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+(?!\\n)$",
+      "description": "Compact JWS (RFC 7515), ES256, whose payload follows purchase_authorization.json."
+    },
+    "authorization_envelope": {
+      "type": "object",
+      "required": ["authorization"],
+      "properties": { "authorization": { "$ref": "#/$defs/compact_jws" } }
+    },
+    "dev.ucp.shopping.checkout": {
+      "title": "Checkout with Spending Mandate",
+      "allOf": [
+        { "$ref": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json" },
+        {
+          "type": "object",
+          "properties": {
+            "dev.ar2p.spending_mandate": {
+              "$ref": "#/$defs/authorization_envelope",
+              "ucp_request": { "create": "omit", "update": "omit", "complete": "required" }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

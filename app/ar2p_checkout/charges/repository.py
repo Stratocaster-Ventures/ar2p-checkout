@@ -218,6 +218,8 @@ class ChargeRepository:
         """Replace the order's head charge with a new CREATED one, atomically (§5 resend rules)."""
         old = self.get(old_charge_id)
         old2, new = fsm.resend(old, new_charge_id, now)
+        # A new push needs its own numRef (always sent; banks reject charges without one, §6).
+        new = dataclasses.replace(new, num_ref=self.next_num_ref(old.shop))
         upd = self._update(old, old2)
         head_key = {"chargeId": _order_key(old.shop, old.order_id)}
         new_item = {**_to_item(new), "orderKey": f"{new.shop}#{new.order_id}"}
@@ -354,8 +356,13 @@ class ChargeRepository:
         return PushClaim.GO
 
     def push_in_flight(self, charge_id: str, now: datetime) -> bool:
-        """True while a worker's push-intent lease on this charge is live (ADR 008)."""
+        """True while a worker's push-intent lease on this charge's current attempt is live (ADR 008).
+
+        A clean 429/503 bumps `attempt` past `pushAttempt`: that push is over, whatever the lease says.
+        """
         item = self._charges.get_item(Key={"chargeId": charge_id}, ConsistentRead=True).get("Item") or {}
+        if "pushAttempt" not in item or int(item["pushAttempt"]) < int(item.get("attempt", 0)):
+            return False
         return int(item.get("pushLeaseUntil", 0)) >= int(_utc(now).timestamp())
 
     def by_txn(self, transaction_id: str) -> Charge | None:

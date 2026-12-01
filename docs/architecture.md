@@ -63,7 +63,7 @@ flowchart LR
 | Shopify webhooks | Lambda (Py) | Verify HMAC, dedupe, enqueue. Topics: `orders/create`, `orders/cancelled`, `app/uninstalled`, GDPR ×3 | PR #1 |
 | Pey webhooks | Lambda (Py) | `POST /pey/webhooks/{shopKey}`: verify the Standard Webhooks signature with that shop's secret, dedupe by `webhook-id`, enqueue | PR #7 |
 | Extension API | Lambda (Py) | Thank-you block calls: status, confirm phone + send, resend, QR. Verifies the extension session token | planned |
-| UCP business API | Lambda (Py) | Per-shop profile, `catalog/search`, `checkout-sessions` create/get/update/complete/cancel | planned |
+| UCP business API | Lambda (Py) | Per-shop profile, `catalog/search`, `checkout-sessions` create/get/update/complete/cancel | PR #8 (no cancel yet) |
 | Worker | Lambda (Py) on SQS | All side effects: Pey calls, Shopify mutations, scheduler create/delete, state transitions | PR #7 (FSM + repository in PR #3) |
 | Expiry scheduler | EventBridge Scheduler (one-time) + 5-min sweeper schedule | Poll Pey when a push expires (Pey sends no expiry event) | sweeper schedule in PR #4; one-time timers and the sweep job in PR #7 |
 
@@ -132,11 +132,14 @@ Step by step (merchant setup, order re-read, phone priority, notes and tags):
 
 ### 4.2 Agent path (UCP + draft orders, P0)
 
-The AR2P MCP server calls this app's per-shop UCP endpoint. `create_checkout` → `draftOrderCreate`; `complete` →
-verify the mandate JWS, amount and merchant → `Charge(AGENT)` → `POST /codi/pn` → `complete_in_progress` with the
-`dev.ar2p.codi_push` await-approval action; on PAID → `draftOrderComplete` → `completed` with `order`. Details and
-the draft-order mutations: [reference/shopify.md §5](reference/shopify.md#5-draft-orders-agent-path). No feature doc
-yet; it starts when the UCP API work starts.
+The AR2P MCP server calls this app's per-shop UCP endpoint. `create_checkout` → `draftOrderCreate` with "due on receipt"
+(RECEIPT) payment terms; `complete` → verify the mandate JWS, amount (Shopify's draft total) and merchant →
+`draftOrderComplete` → a payment-pending order → `Charge` for that order → `POST /codi/pn` → `complete_in_progress`
+with the `dev.ar2p.codi_approval` await-approval action. Pey's payment then settles the order through the existing
+`orderMarkAsPaid` path (§4.1), and the checkout shows `completed` with `order`
+([ADR 009](adr/009-agent-orders-complete-with-receipt-terms.md)). Details and the draft-order mutations:
+[reference/shopify.md §5](reference/shopify.md#5-draft-orders-agent-path). Feature doc:
+[features/ucp-business-endpoint.md](features/ucp-business-endpoint.md) (PR #8).
 
 ## 5. Charge state machine
 
@@ -234,10 +237,10 @@ All four tables exist in CDK as of PR #4 (`Events` since PR #1). Prod: PITR on a
 
 | Table | PK | Key attributes | GSIs |
 |-------|----|----------------|------|
-| `Shops` | `shop` (myshopify domain) | `shopKey` (random 22-char, used in the Pey webhook path), `status` (`ACTIVE`/`UNINSTALLED`), `accessToken`† + `refreshToken`† + `tokenExpiresAt`, `scopes`, `peyApiKey`†, `peyWebhookSecret`†, `manualMethodName` (default `Pagar con CoDi (pey)`), `autoSend` (bool), `expirationSec` (≥ 360), `agentSalesEnabled`, `numRefSeq`, `onboardingStep`, `createdAt`, `clientId` | `byShopKey` (`shopKey`) |
+| `Shops` | `shop` (myshopify domain) | `shopKey` (random 22-char, used in the Pey webhook path), `status` (`ACTIVE`/`UNINSTALLED`), `accessToken`† + `refreshToken`† + `tokenExpiresAt`, `scopes`, `peyApiKey`†, `peyWebhookSecret`†, `manualMethodName` (default `Pagar con CoDi (pey)`), `autoSend` (bool), `expirationSec` (≥ 360), `agentSalesEnabled`, `agentShippingFlat` (flat MXN shipping on agent orders, PR #8), `numRefSeq`, `onboardingStep`, `createdAt`, `clientId` | `byShopKey` (`shopKey`) |
 | `Charges` | `chargeId` (ULID) | `shop`, `source` (`CHECKOUT`/`AGENT`), `orderId` / `draftOrderId` / `checkoutId`, `orderKey` (`{shop}#{orderId}`), `orderName`, `amountCentavos`, `currency`, `phoneMasked`, `phoneEnc`†, `kind` (`PN`/`QR`), `numRef`, `concept`, `peyTransactionId`, `codiId`, `qrId`, `state`, `version`, `requestedAt`, `expiresAt`, `paidAt`, `settledAt`, `lastPolledAt`, `attempt`, `pushAttempt`, `pushLeaseUntil` (push-intent lease, ADR 008), `supersededBy`, `error` | `byOrder` (`orderKey`, `createdAt`), `byTxn` (`peyTransactionId`), `byStateDue` (`state`, `expiresAt`) sparse |
 | `Charges`, order record | `order#{shop}#{orderId}` | `headChargeId` (the one charge that may be `REQUESTED`), `settledBy` (the charge that marked the order paid), `settleLeaseUntil` (epoch seconds, number), `markAttemptedBy`. No `state`, so it stays out of `byStateDue`. Makes create, resend and settle atomic per order (PR #3). | — |
-| `Checkouts` | `checkoutId` (ULID) | `shop`, `draftOrderId`, `lineItems`, `buyer` (minimal), `shippingAddress`†, `totals`, `ucpStatus`, `platformId`, `mandateRef`, `expiresAt`, `ttl` (epoch seconds = `expiresAt` + 7 d, PR #4) | `byShop` |
+| `Checkouts` | `checkoutId` (ULID) | `shop`, `draftOrderId`, `snapshot` (JSON: the line items and totals Shopify last calculated), `ready` (a shipping address is on the draft), `createdAt`, `expiresAt`, `ttl` (epoch seconds = `expiresAt` + 7 d, PR #4), `updateLeaseUntil`; once completing: `jti` (the authorization behind the current request), `completeLeaseUntil`, `orderId`, `orderName`, `orderUrl`, `phoneLast4`. No address, email or full phone is stored (PR #8) | `byShop` |
 | `Events` | `eventKey` (`pey#{webhook-id}` / `shopify#{X-Shopify-Webhook-Id}`) | `state` (`PENDING`/`DONE`), `leaseUntil`, `receivedAt`, `ttl` (7 d) | — |
 
 † = KMS-encrypted attribute: DynamoDB Binary holding a direct `kms:Encrypt` ciphertext under the stage CMK, with encryption context `{shop, attr}` (`attr` = the attribute name), so a blob copied to another shop or attribute won't decrypt. The key policy grants each Lambda role only the attributes it uses.

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ar2p.dev/mandate/purchase_authorization.json",
+  "title": "Purchase Authorization Claims",
+  "description": "Payload of the compact JWS (ES256) the platform sends at complete_checkout. Signed with a key in the platform's UCP profile keys[]. Period caps are enforced by the platform only; a business can check only what is in here.",
+  "version": "2026-12-01",
+  "type": "object",
+  "required": [
+    "iss",
+    "aud",
+    "sub",
+    "jti",
+    "iat",
+    "exp",
+    "checkout",
+    "amount",
+    "currency",
+    "phone_binding",
+    "mandate_limits",
+    "mandate_expires_at"
+  ],
+  "properties": {
+    "iss": { "type": "string", "format": "uri" },
+    "aud": { "type": "string", "minLength": 1, "description": "The business's codi_push handler instance id." },
+    "sub": { "type": "string", "pattern": "^mdt_[0-9A-Za-z]+(?!\\n)$", "description": "Mandate id." },
+    "jti": { "type": "string", "minLength": 1, "description": "Unique per authorization; the business rejects a replay." },
+    "iat": { "type": "integer" },
+    "exp": { "type": "integer", "description": "exp - iat MUST be at most 600 seconds." },
+    "checkout": { "$ref": "https://ucp.dev/2026-08-25/schemas/common/types/binding.json" },
+    "amount": { "$ref": "https://ucp.dev/2026-08-25/schemas/common/types/amount.json" },
+    "currency": { "const": "MXN" },
+    "phone_binding": { "$ref": "schema.json#/$defs/phone_binding" },
+    "mandate_limits": {
+      "type": "object",
+      "required": ["per_purchase"],
+      "properties": { "per_purchase": { "$ref": "https://ucp.dev/2026-08-25/schemas/common/types/amount.json" } }
+    },
+    "mandate_expires_at": { "type": "string", "format": "date-time" }
+  }
+}

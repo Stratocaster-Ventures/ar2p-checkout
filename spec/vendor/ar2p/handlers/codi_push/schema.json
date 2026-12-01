@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ar2p.dev/handlers/codi_push/schema.json",
+  "title": "CoDi Push Payment Handler Schema",
+  "description": "Schema for the dev.ar2p.codi_push payment handler: pay a UCP checkout with a CoDi request-to-pay push that the payer approves in their bank app.",
+  "name": "dev.ar2p.codi_push",
+  "version": "2026-12-01",
+  "$defs": {
+    "codi_phone_credential": { "$ref": "types/codi_phone_credential.json" },
+    "codi_phone_instrument": { "$ref": "types/codi_phone_instrument.json" },
+    "dev.ar2p.codi_push": {
+      "payment_instrument": {
+        "title": "CoDi Push Payment Instrument",
+        "description": "Any instrument type supported by this handler.",
+        "oneOf": [{ "$ref": "#/$defs/codi_phone_instrument" }]
+      },
+      "platform_schema": {
+        "title": "CoDi Push (Platform)",
+        "description": "Platform-level handler declaration for discovery.",
+        "allOf": [
+          { "$ref": "https://ucp.dev/2026-08-25/schemas/payment_handler.json#/$defs/platform_schema" },
+          { "properties": { "config": { "$ref": "types/platform_config.json" } } }
+        ]
+      },
+      "business_schema": {
+        "title": "CoDi Push (Business)",
+        "description": "Business-level handler declaration for discovery.",
+        "allOf": [
+          { "$ref": "https://ucp.dev/2026-08-25/schemas/payment_handler.json#/$defs/business_schema" },
+          { "required": ["config"], "properties": { "config": { "$ref": "types/business_config.json" } } }
+        ]
+      },
+      "response_schema": {
+        "title": "CoDi Push (Response)",
+        "description": "Runtime handler configuration in checkout responses. Authoritative for the platform.",
+        "allOf": [
+          { "$ref": "https://ucp.dev/2026-08-25/schemas/payment_handler.json#/$defs/response_schema" },
+          { "required": ["config"], "properties": { "config": { "$ref": "types/response_config.json" } } }
+        ]
+      }
+    }
+  }
+}

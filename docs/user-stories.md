@@ -88,6 +88,16 @@ As a shopper, I'm not asked to pay twice and a double payment is caught.
   it in *Requieren atención*.
 - Given the store's worker crashes in the middle of sending my request, then it never sends me a second one.
 
+**US-16 Buy through an AI agent and pay with CoDi** · [ucp-business-endpoint](features/ucp-business-endpoint.md) · in PR #8
+As a shopper talking to an AI agent, I can buy from a store and approve the CoDi request in my bank app.
+- Given the store sells to agents, then the agent sees only active, available products with Shopify's prices; any
+  price or total the agent sends is ignored.
+- Given I approve the purchase, then one CoDi request reaches my phone for Shopify's total, and the order turns paid
+  by itself once I pay (US-11).
+- Given an authorization that doesn't match the store, checkout, amount or my phone, then no order is created and
+  nothing is sent.
+- Given the request expires, then a new authorization sends exactly one new request for the same order.
+
 ## Operator
 
 **US-20 Only genuine Shopify webhooks, each processed once** · [shopify-webhooks](features/shopify-webhooks.md) · in PR #1

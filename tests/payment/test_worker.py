@@ -37,7 +37,7 @@ def handler_world(world: World, monkeypatch: pytest.MonkeyPatch) -> World:
     # In Lambda the namespace comes from POWERTOOLS_METRICS_NAMESPACE at import; tests import earlier.
     monkeypatch.setattr(worker.metrics.provider, "namespace", "AR2PCheckout/test")
     monkeypatch.setattr(worker.metrics.provider, "service", "worker")
-    monkeypatch.setattr(worker, "_deps", lambda: world.deps)
+    monkeypatch.setattr(worker, "deps", lambda: world.deps)
     return world
 
 

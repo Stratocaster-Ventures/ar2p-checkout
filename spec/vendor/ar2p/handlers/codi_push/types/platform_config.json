@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ar2p.dev/handlers/codi_push/types/platform_config.json",
+  "title": "CoDi Push Platform Config",
+  "description": "What the platform supports for this handler.",
+  "type": "object",
+  "properties": {
+    "supports_actions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "https://ucp.dev/2026-08-25/schemas/common/types/reverse_domain_name.json" },
+      "description": "Action types the platform can process, e.g. dev.ar2p.codi_approval.await_bank_approval."
+    }
+  }
+}

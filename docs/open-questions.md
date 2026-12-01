@@ -10,8 +10,6 @@ answered, so nothing blocks. "J" = Jose, "A" = coding agent. IDs match the plann
 | ID | Question | How we answer | Default |
 |----|----------|---------------|---------|
 | Q-SHOP-MANUAL | Can the app create or verify a manual payment method by API? Do dev stores accept test orders with a manual method, and is `paymentGatewayNames` exactly our method name? | Spike S3 (`docs/spikes/S02-S04-steps.md`) | The merchant adds it by hand; onboarding detects it from the first order |
-| Q-DRAFT | `draftOrderComplete` on 2026-10: exact arguments (payment gateway), and does the order show Paid with the right totals and taxes? | Spike S4 | Complete only after payment |
-| Q-SHOP-DRAFT-PENDING | `draftOrderComplete(paymentPending:)` is **deprecated** in 2026-10. What replaces it for "complete unpaid, then mark paid"? Where does a manual method's `paymentGatewayId` come from? | Spike S4 | Complete only after payment, so the fallback isn't needed |
 | Q-SHOP-MARKPAID-TWICE | What does a second `orderMarkAsPaid` on a paid order return (userError or no-op)? | Spike S3 step 5 | Re-read `displayFinancialStatus` first and skip if `PAID`; the order record's `settledBy` claim already prevents a second call |
 | Q-SHOP-MULTIAPP-HMAC | One app instance per pilot means one client secret per app, but a delivery doesn't say which app sent it. Per-app route (`/shopify/webhooks/{clientId}`) or try each secret? | A, when the first pilot app exists | One secret, one route (PR #1). Leaning per-app route: trying N secrets weakens the 401 signal |
 | Q-SHOP-WEBHOOK-VERSIONING | shopify.dev's webhook pages aren't versioned, so headers and HMAC were checked on the current page, not a 2026-10 snapshot. `shopifyapp` 1.1.0 also accepts unprefixed `shopify-hmac-sha256` / `shopify-shop-domain` headers the docs don't mention. | Re-check in S2 with a real delivery | Lowercase headers, `verify_webhook_req`, dedupe on `X-Shopify-Webhook-Id` |
@@ -23,6 +21,15 @@ answered, so nothing blocks. "J" = Jose, "A" = coding agent. IDs match the plann
 | Q-CDN-URLS | Current App Bridge and Polaris web components CDN URLs | shopify.dev before hard-coding | — |
 | Q-META | Does Shopify-powered direct checkout in third-party AI assistants offer manual payment methods? | Test S16 (≤ 1 h, Jose) | Assume no; future work only |
 | Q-GDPR-DELIVERY | `customers/data_request`: the planning doc says "email the merchant the data we hold". The app has no email path. Show it in the admin instead? | J | Show it in the admin; no email |
+| Q-UCP-AGENT-AUTH | `UCP-Agent` is only a claim. Verify UCP HTTP Message Signatures (`Signature` / `Signature-Input`, keys from the platform profile) on agent routes? | J | Allowlist by profile string. Drafts don't reserve stock. Money still needs the ES256 authorization. Stage throttling (PR #8) |
+| Q-UCP-ABANDONED | An agent order whose request expired and was never resent stays payment-pending with stock committed. Cancel it with `orderCancel` after the final expiry? When? | J | Left pending; the merchant cancels by hand |
+| Q-UCP-FAILED | After a Pey 4xx (FAILED), the agent path can't send a new request for the same order (`check_resend` forbids FAILED) | J | `payment_failed` **unrecoverable** (the protocol table says recoverable for `INVALID_PARAMETER`) |
+| Q-UCP-FULFILLMENT | We read the address from `fulfillment.methods[type=shipping].destinations[0]` but neither advertise nor echo `dev.ucp.shopping.fulfillment`. Shipping is a flat `fulfillment` total | J | Accept the input; no fulfillment object in responses |
+| Q-UCP-IDEMPOTENCY | UCP REST requires `Idempotency-Key` / `Request-Id`. We don't store keys, so a retried **create** makes a second draft. No money moves; `complete` is idempotent by design | J | Not enforced |
+| Q-UCP-REGION | `MailingAddressInput.province` (a name) is deprecated; `provinceCode` wants Shopify's zone code. Map Mexican state names to codes? | J | Code-shaped → `provinceCode`, otherwise `province` |
+| Q-UCP-CATALOG-SCHEMAS | `common/types/price_range.json` 404s on ucp.dev, so catalog responses can't be fully schema-validated offline | Recheck ucp.dev | Shape per the catalog search spec page |
+| Q-UCP-RATE | Protocol §1.7 step 4: a per-phone rate limit (3 per 10 min) | J | Not implemented |
+| Q-UCP-LATE-BOTH | A resend after expiry can leave both requests payable (pre-existing FSM rule). The second payment → NEEDS_ATTENTION and a manual refund. Look up the old transaction before resending? | J | No lookup |
 
 ## Pey (as it affects the app)
 
@@ -75,5 +82,11 @@ Places where the planning docs and PR code (or two docs) disagree. Ported as-is,
 
 ## Answered
 
-None yet in this repo. (Planning-pack history: Q-NAME and Q-NS were decided Nov 30; see
-[ADR 003](adr/003-names-and-namespace.md).)
+Planning-pack history: Q-NAME and Q-NS were decided Nov 30; see [ADR 003](adr/003-names-and-namespace.md).
+
+Answered offline by spike S04 (PR #8); the live check is pending ([S04](spikes/S04-draft-orders.md) "Manual steps"):
+
+| ID | Question | Answer |
+|----|----------|--------|
+| Q-DRAFT | `draftOrderComplete` on 2026-10: exact arguments (payment gateway), and does the order show Paid with the right totals and taxes? | `draftOrderComplete(id)` with "due on receipt" (RECEIPT) payment terms on the draft; the order is payment-pending, and the existing settle marks it paid ([ADR 009](adr/009-agent-orders-complete-with-receipt-terms.md)) |
+| Q-SHOP-DRAFT-PENDING | `draftOrderComplete(paymentPending:)` is **deprecated** in 2026-10. What replaces it for "complete unpaid, then mark paid"? Where does a manual method's `paymentGatewayId` come from? | Payment terms on the draft (`DraftOrderInput.paymentTerms`, RECEIPT template read from the shop). No `paymentGatewayId` is needed ([ADR 009](adr/009-agent-orders-complete-with-receipt-terms.md)) |

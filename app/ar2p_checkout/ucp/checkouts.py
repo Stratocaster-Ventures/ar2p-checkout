@@ -1,0 +1,462 @@
+"""UCP checkout sessions over Shopify draft orders, completed with `dev.ar2p.codi_push` (agent path, ADR 009).
+
+create/update → `draftOrderCreate/Update` (Shopify computes every amount; the agent sends variant ids and
+quantities only) → `get` renders the stored snapshot plus the order's Charge → `complete` verifies the
+purchase authorization, turns the draft into a payment-pending order (S4), and sends the CoDi push through
+the checkout path's own `push_charge` (Charge FSM, push-intent lease, ADR 008) with the shop's own Pey key.
+Pey's `codi.pn.payment_received` then settles it through the unchanged worker path (`orderMarkAsPaid`).
+
+Repeat `complete` calls are safe: once a Charge exists past CREATED, `complete` only renders it (the same
+Action, no Shopify or Pey call); the draft completes at most once (lease, plus re-reading `draftOrder.order`);
+the Charge is idempotent per order; a push is guarded by the push-intent lease.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import uuid
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from aws_lambda_powertools import Logger
+
+from ar2p.phone import mask_phone
+from ar2p_checkout import payment
+from ar2p_checkout.charges import Charge, ChargeError, State, ucp_status
+from ar2p_checkout.ucp import admin as shopify
+from ar2p_checkout.ucp.auth import AuthError, Authorization, verify
+from ar2p_checkout.ucp.common import (
+    ACTION,
+    AR2P_VERSION,
+    HANDLER,
+    MANDATE_EXT,
+    PUSH_BUDGET,
+    SESSION_TTL,
+    UCP_VERSION,
+    BusinessError,
+    Ctx,
+    UcpError,
+    business_config,
+    email,
+    instrument_phone,
+    msg,
+    parse_address,
+    parse_lines,
+)
+
+logger = Logger(service="ucp-api", child=True)
+
+# ---- rendering -----------------------------------------------------------------------------------------
+
+
+def _iso(t: datetime | None) -> str | None:
+    return t.isoformat() if t else None
+
+
+def _pesos(centavos: int) -> str:
+    return f"${Decimal(centavos).scaleb(-2):,.2f}"
+
+
+def snapshot(draft: shopify.Draft, links: list[dict[str, str]]) -> str:
+    """What `get` renders without calling Shopify: Shopify's own line items, totals and the shop's links."""
+    lines = [
+        {
+            "id": f"li_{i}",
+            "item": {"id": li.variant_id, "title": li.title, "price": li.unit_price},
+            "quantity": li.quantity,
+            "totals": [
+                {"type": "subtotal", "amount": li.unit_price * li.quantity},
+                {"type": "total", "amount": li.total},
+            ],
+        }
+        for i, li in enumerate(draft.lines, start=1)
+    ]
+    totals: list[dict[str, Any]] = [{"type": "subtotal", "amount": draft.subtotal}]
+    totals.append({"type": "fulfillment", "display_text": "Envío", "amount": draft.shipping})
+    if draft.tax and not draft.taxes_included:  # included IVA is already inside subtotal and total
+        totals.append({"type": "tax", "display_text": "Impuestos", "amount": draft.tax})
+    totals.append({"type": "total", "amount": draft.total})
+    return json.dumps({"line_items": lines, "totals": totals, "links": links, "total": draft.total})
+
+
+def _envelope(ctx: Ctx, checkout_id: str, error: bool) -> dict[str, Any]:
+    return {
+        "version": UCP_VERSION,
+        "status": "error" if error else "success",
+        "capabilities": {
+            "dev.ucp.shopping.checkout": [{"version": UCP_VERSION}],
+            "dev.ar2p.codi_approval": [{"version": AR2P_VERSION}],
+            MANDATE_EXT: [{"version": AR2P_VERSION}],
+        },
+        "payment_handlers": {
+            HANDLER: [
+                {
+                    "id": ctx.handler_id,
+                    "version": AR2P_VERSION,
+                    "available_instruments": [{"type": "codi_phone"}],
+                    "config": business_config(ctx)
+                    | {"checkout_binding": {"type": "dev.ucp.shopping.checkout", "id": checkout_id}},
+                }
+            ]
+        },
+    }
+
+
+def _action(ctx: Ctx, item: dict[str, Any], c: Charge) -> dict[str, Any]:
+    name = ctx.shop.display_name[:60]
+    config: dict[str, Any] = {
+        "codi_reference": c.codi_id or c.pey_transaction_id,  # "" codiId: recovered by lookup, no folio
+        "amount": c.amount_centavos,
+        "currency": "MXN",
+        "beneficiary_name": name,
+        "requested_at": _iso(c.requested_at),
+        "expires_at": _iso(c.expires_at),
+        "qr_payload": None,
+        "instructions_es": f"Abre tu app bancaria y autoriza la solicitud de pago CoDi de {name} "
+        f"por {_pesos(c.amount_centavos)}.",
+    }
+    if item.get("phoneLast4"):
+        config["phone_last4"] = item["phoneLast4"]
+    return {ACTION: [{"id": f"act_{c.charge_id}", "config": config}]}  # stable id: same Action every call
+
+
+def _state(
+    ctx: Ctx, item: dict[str, Any], c: Charge | None
+) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
+    """(UCP status, messages, extra top-level fields) for the checkout and its current Charge."""
+    now = ctx.deps.now()
+    if c is None:
+        if int(item.get("completeLeaseUntil", 0)) >= now.timestamp():
+            return "complete_in_progress", [], {}  # another call is turning the draft into an order
+        if item.get("orderId"):
+            return "ready_for_complete", [], {}  # order placed, no request yet (a crash): complete again
+        if now >= datetime.fromisoformat(item["expiresAt"]):
+            return "canceled", [], {}
+        if not item.get("ready"):
+            return (
+                "incomplete",
+                [msg("missing", "Falta la dirección de envío.", "recoverable", "$.fulfillment")],
+                {},
+            )
+        return "ready_for_complete", [], {}
+    if c.state is State.CREATED and not ctx.deps.repo.push_in_flight(c.charge_id, now):
+        # Pey rejected it cleanly (429/503) and nobody is retrying: `complete` again pushes it.
+        return (
+            "incomplete",
+            [msg("payment_failed", "Intenta de nuevo en un minuto.", "recoverable", "$.payment")],
+            {},
+        )
+    if c.state is State.REQUESTED:
+        return "complete_in_progress", [], {"actions": _action(ctx, item, c)}
+    if c.state is State.EXPIRED:
+        expired = msg("codi_request_expired", "La solicitud venció. ¿Reenvío?", "recoverable", "$.payment")
+        return "incomplete", [expired], {}
+    if c.state is State.FAILED:
+        content = (
+            "Esta tienda no puede cobrar con CoDi ahora."
+            if c.error == "INVALID_STATE"
+            else "No pudimos enviar la solicitud CoDi; revisa tu número."
+        )
+        # unrecoverable: no new request for the same order after a refusal in this version (Q-UCP-FAILED)
+        return "incomplete", [msg("payment_failed", content, "unrecoverable", "$.payment")], {}
+    if c.state is State.SETTLED:
+        order = {
+            "id": item["orderId"],
+            "label": item.get("orderName") or item["orderId"],
+            "permalink_url": item.get("orderUrl") or f"https://{ctx.shop.shop}",
+        }
+        return "completed", [], {"order": order}
+    # CREATED in flight, PAID (settling), SUPERSEDED, NEEDS_ATTENTION (money may have moved), REFUNDED_MANUAL
+    return ucp_status(c.state), [], {}
+
+
+def render(
+    ctx: Ctx, item: dict[str, Any], charge: Charge | None, extra_messages: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    snap = json.loads(item["snapshot"])
+    status, messages, extra = _state(ctx, item, charge)
+    messages = (extra_messages or []) + messages
+    body: dict[str, Any] = {
+        "ucp": _envelope(ctx, item["checkoutId"], error=bool(extra_messages)),
+        "id": item["checkoutId"],
+        "line_items": snap["line_items"],
+        "currency": "MXN",
+        "totals": snap["totals"],
+        "links": snap["links"],
+        "status": status,
+        "expires_at": item["expiresAt"],
+    }
+    if messages:
+        body["messages"] = messages
+    return body | extra
+
+
+# ---- operations ----------------------------------------------------------------------------------------
+
+
+def _load(ctx: Ctx, checkout_id: str) -> dict[str, Any]:
+    item = (
+        ctx.store.get(checkout_id)
+        if isinstance(checkout_id, str) and checkout_id.startswith("chk_")
+        else None
+    )
+    if item is None or item.get("shop") != ctx.shop.shop:  # another shop's checkout looks like a missing one
+        raise UcpError(404, "not_found", "No encontramos ese checkout.")
+    return item
+
+
+def _charge(ctx: Ctx, item: dict[str, Any]) -> Charge | None:
+    return ctx.deps.repo.head(ctx.shop.shop, item["orderId"]) if item.get("orderId") else None
+
+
+def _draft_input(
+    ctx: Ctx, lines: list[tuple[str, int]], address: dict[str, Any] | None, mail: str | None
+) -> dict[str, Any]:
+    shipping = shopify.cents(ctx.shop.agent_shipping)  # validates the merchant's setting
+    out: dict[str, Any] = {
+        "lineItems": [{"variantId": v, "quantity": q} for v, q in lines],
+        "shippingLine": {
+            "title": "Envío",
+            "priceWithCurrency": {"amount": str(Decimal(shipping).scaleb(-2)), "currencyCode": "MXN"},
+        },
+        "presentmentCurrencyCode": "MXN",
+        "tags": ["ar2p-agent"],
+    }
+    if address:
+        out["shippingAddress"] = address
+    if mail:
+        out["email"] = mail
+    return out
+
+
+def _check_draft(draft: shopify.Draft) -> None:
+    if draft.currency != "MXN" or not 0 < draft.total <= 100_000_000:
+        raise BusinessError("payment_failed", "CoDi solo cobra en MXN, hasta $1,000,000.00.", "unrecoverable")
+
+
+def _sellable(admin: Any, lines: list[tuple[str, int]]) -> None:
+    ok = shopify.sellable_variants(admin, [v for v, _ in lines])
+    for i, (v, _) in enumerate(lines):
+        if v not in ok:
+            raise BusinessError(
+                "item_unavailable", "Ese producto no está disponible.", path=f"$.line_items[{i}]"
+            )
+
+
+def create(ctx: Ctx, body: dict[str, Any]) -> dict[str, Any]:
+    lines, address, mail = parse_lines(body), parse_address(body), email(body)
+    admin = ctx.deps.admin_for(ctx.shop)
+    _sellable(admin, lines)
+    info = shopify.shop_info(admin)
+    if info.currency != "MXN" or info.receipt_terms_id is None:
+        raise BusinessError(
+            "store_not_configured", "Esta tienda no puede vender con CoDi ahora.", "unrecoverable"
+        )
+    terms = {"paymentTerms": {"paymentTermsTemplateId": info.receipt_terms_id}}
+    draft = shopify.create_draft(admin, _draft_input(ctx, lines, address, mail) | terms)
+    _check_draft(draft)
+    now, checkout_id = ctx.deps.now(), ctx.new_id()
+    links = [{"type": t, "url": u} for t, u in info.links]
+    item = {
+        "checkoutId": checkout_id,
+        "shop": ctx.shop.shop,
+        "draftOrderId": draft.gid,
+        "snapshot": snapshot(draft, links),
+        "ready": address is not None,
+        "createdAt": now.isoformat(),
+    }
+    ctx.store.create(item, now + SESSION_TTL)
+    logger.info(
+        "Checkout created",
+        extra={
+            "event": "ucp.checkout_created",
+            "checkoutId": checkout_id,
+            "shop": ctx.shop.shop,
+            "total": draft.total,
+        },
+    )
+    return render(ctx, ctx.store.get(checkout_id) or item, None)
+
+
+def update(ctx: Ctx, checkout_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    item = _load(ctx, checkout_id)
+    if item.get("jti") or item.get("orderId"):
+        raise UcpError(409, "checkout_locked", "El pago ya empezó; este checkout no se puede cambiar.")
+    if ctx.deps.now() >= datetime.fromisoformat(item["expiresAt"]):
+        raise BusinessError("checkout_expired", "Este checkout venció; crea uno nuevo.", "unrecoverable")
+    lines, address, mail = parse_lines(body), parse_address(body), email(body)
+    if not ctx.store.lock_update(checkout_id, ctx.deps.now()):
+        raise UcpError(409, "checkout_locked", "El pago ya empezó o hay otro cambio en curso.")
+    admin = ctx.deps.admin_for(ctx.shop)
+    _sellable(admin, lines)
+    draft = shopify.update_draft(admin, item["draftOrderId"], _draft_input(ctx, lines, address, mail))
+    _check_draft(draft)
+    links = json.loads(item["snapshot"])["links"]
+    if not ctx.store.save_snapshot(
+        checkout_id, snapshot(draft, links), bool(item.get("ready")) or bool(address)
+    ):
+        raise UcpError(409, "checkout_locked", "El pago ya empezó; este checkout no se puede cambiar.")
+    return render(ctx, _load(ctx, checkout_id), None)
+
+
+def get(ctx: Ctx, checkout_id: str) -> dict[str, Any]:
+    item = _load(ctx, checkout_id)
+    return render(ctx, item, _charge(ctx, item))
+
+
+def complete(ctx: Ctx, checkout_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    item = _load(ctx, checkout_id)
+    charge = _charge(ctx, item)
+    now = ctx.deps.now()
+    if charge is not None and (
+        charge.state not in (State.CREATED, State.EXPIRED)
+        or (charge.state is State.CREATED and ctx.deps.repo.push_in_flight(charge.charge_id, now))
+    ):
+        return render(ctx, item, charge)  # a repeat: same status, same Action, nothing sent
+    status, _, _ = _state(ctx, item, charge)
+    if status in ("canceled", "complete_in_progress") or (status == "incomplete" and charge is None):
+        return render(ctx, item, charge)  # nothing to complete yet (or any more); the status says why
+    try:
+        return _complete(ctx, item, charge, body)
+    except (AuthError, BusinessError) as e:
+        if isinstance(e, BusinessError):
+            refusal, reason = e.message, e.message["code"]
+        else:
+            content = f"Autorización de compra no válida ({e.reason})."
+            refusal, reason = msg("payment_failed", content, "recoverable", f"$.{MANDATE_EXT}"), e.reason
+        logger.warning(
+            "Complete refused",
+            extra={"event": "ucp.complete_refused", "checkoutId": checkout_id, "shop": ctx.shop.shop,
+                   "reason": reason},
+        )  # fmt: skip
+        return render(ctx, ctx.store.get(checkout_id) or item, _charge(ctx, item), [refusal])
+
+
+def _authorize(ctx: Ctx, item: dict[str, Any], body: dict[str, Any], phone: str, total: int) -> Authorization:
+    if ctx.platform is None:
+        raise BusinessError("payment_failed", "Esta tienda no puede cobrar con CoDi ahora.", "unrecoverable")
+    ext = body.get(MANDATE_EXT)
+    token = ext.get("authorization") if isinstance(ext, dict) else None
+    return verify(
+        token,
+        ctx.platform,
+        handler_id=ctx.handler_id,
+        checkout_id=item["checkoutId"],
+        amount=total,
+        phone10=phone,
+        now=ctx.deps.now(),
+    )
+
+
+def _complete(ctx: Ctx, item: dict[str, Any], charge: Charge | None, body: dict[str, Any]) -> dict[str, Any]:
+    deps, shop, checkout_id = ctx.deps, ctx.shop, item["checkoutId"]
+    admin = deps.admin_for(shop)
+    phone = instrument_phone(ctx, body)
+    draft = shopify.get_draft(
+        admin, item["draftOrderId"]
+    )  # Shopify's total, not the snapshot, not the agent's
+    if draft is None:
+        raise BusinessError(
+            "not_found", "El pedido borrador ya no existe; crea un nuevo checkout.", "unrecoverable"
+        )
+    auth = _authorize(ctx, item, body, phone, draft.total)
+    if charge is not None and charge.state is State.EXPIRED and auth.jti == item.get("jti"):
+        raise AuthError("AUTH_REPLAYED")  # a new CoDi request needs a new authorization
+
+    if not item.get("orderId"):
+        if not draft.pays_on_receipt:  # completing without terms would mark the order paid (S4): never
+            raise BusinessError(
+                "store_not_configured", "Esta tienda no puede cobrar con CoDi ahora.", "unrecoverable"
+            )
+        if not ctx.store.claim_complete(checkout_id, auth.jti, deps.now()):
+            return render(ctx, ctx.store.get(checkout_id) or item, None)  # another call is completing it
+        placed = draft.order or shopify.complete_draft(admin, draft.gid)  # re-read: completes at most once
+        ctx.store.set_order(checkout_id, placed.order_id, placed.name, placed.url)
+        item = ctx.store.get(checkout_id) or item
+        logger.info(
+            "Draft completed",
+            extra={
+                "event": "ucp.order_created",
+                "checkoutId": checkout_id,
+                "shop": shop.shop,
+                "orderId": placed.order_id,
+            },
+        )
+
+    order_id = item["orderId"]
+    order = admin.order(order_id)
+    if (
+        order is None
+        or order.cancelled
+        or order.financial_status != "PENDING"
+        or payment.centavos_or_none(order.outstanding) != auth.amount
+        or order.currency != "MXN"
+    ):
+        logger.error(
+            "Agent order not payable as authorized",
+            extra={
+                "event": "ucp.order_mismatch",
+                "checkoutId": checkout_id,
+                "shop": shop.shop,
+                "orderId": order_id,
+            },
+        )
+        raise BusinessError(
+            "payment_failed", "El total del pedido cambió; crea un nuevo checkout.", "unrecoverable"
+        )
+
+    last4 = "XX" + phone[-2:]
+    replacing = item.get("jti") if charge is not None and charge.state is State.EXPIRED else None
+    if not ctx.store.set_request(checkout_id, auth.jti, last4, replacing):
+        return render(ctx, ctx.store.get(checkout_id) or item, _charge(ctx, item))  # a racing resend won
+    if charge is None:
+        charge = deps.repo.create(
+            Charge(
+                charge_id=uuid.uuid4().hex,
+                shop=shop.shop,
+                order_id=order_id,
+                amount_centavos=auth.amount,
+                created_at=deps.now(),
+                num_ref=deps.repo.next_num_ref(shop.shop),
+            )
+        )  # idempotent per order: a racing call gets the same charge back
+    elif charge.state is State.EXPIRED:
+        charge = deps.repo.resend(charge.charge_id, uuid.uuid4().hex, deps.now())
+    if ctx.time_left() < PUSH_BUDGET:
+        # Shopify was slow: a push started now could be cut off mid-call by the Lambda timeout and become
+        # uncertain. Leave the charge CREATED; the status says "try again" and the next complete pushes it.
+        logger.warning("Push deferred: not enough time left", extra={"event": "ucp.push_deferred",
+                       "checkoutId": checkout_id, "chargeId": charge.charge_id})  # fmt: skip
+        return render(ctx, ctx.store.get(checkout_id) or item, _charge(ctx, item))
+    try:
+        # The phone is the verified instrument's, never the order's; agent orders always push (no autoSend).
+        payment.push_charge(
+            deps,
+            dataclasses.replace(shop, auto_send=True),
+            dataclasses.replace(order, phones=(phone,)),
+            charge.charge_id,
+        )
+    except (payment.RetryLater, ChargeError) as e:
+        logger.warning(
+            "Push not sent now",
+            extra={
+                "event": "ucp.push_deferred",
+                "checkoutId": checkout_id,
+                "chargeId": charge.charge_id,
+                "reason": type(e).__name__,
+            },
+        )
+    logger.info(
+        "Complete processed",
+        extra={
+            "event": "ucp.complete",
+            "checkoutId": checkout_id,
+            "chargeId": charge.charge_id,
+            "shop": shop.shop,
+            "phone": mask_phone(phone),
+        },
+    )
+    item = ctx.store.get(checkout_id) or item
+    return render(ctx, item, _charge(ctx, item))

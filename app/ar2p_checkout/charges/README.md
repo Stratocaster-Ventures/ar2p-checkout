@@ -65,7 +65,7 @@ Repository (`ChargeRepository(charges_table=None, shops_table=None, dynamodb=Non
 | `resend(old_id, new_id, now)` | One transaction: old charge updated, order head moved, new charge put |
 | `settle(id, now, read_order_status, mark_paid)` | `PAID` → `SETTLED` or `NEEDS_ATTENTION`. Shopify is injected: `read_order_status(charge) -> OrderStatus`, `mark_paid(charge)` |
 | `claim_push(charge, now)` → `PushClaim` | Push-intent lease before calling Pey: `GO`, `IN_FLIGHT` (retry later) or `UNCERTAIN` (never push again; ADR 008) |
-| `push_in_flight(id, now)` | True while a push-intent lease is live |
+| `push_in_flight(id, now)` | True while the push-intent lease of the charge's current attempt is live (a cleanly rejected attempt is over) |
 | `by_txn(transaction_id)` | Charge by Pey `transactionId` (GSI `byTxn`, eventually consistent) |
 | `due(state, before)` | Charges in `state` with `expiresAt < before` (GSI `byStateDue`), for the sweeper |
 | `next_num_ref(shop)` | Atomic `ADD` on `Shops.numRefSeq`, mod 10^7, skipping 0. The shop row must exist |

@@ -45,7 +45,8 @@ application_url = "https://{APP_HOST}/app"
 embedded = true
 
 [access_scopes]
-scopes = "read_orders,write_orders,read_products,write_draft_orders,read_shipping"
+scopes = "read_orders,write_orders,read_products,write_draft_orders,read_shipping,read_legal_policies,read_payment_terms"
+# + write_payment_terms if setting draft terms needs it (S04 live step 2)
 
 [auth]
 redirect_urls = ["https://{APP_HOST}/auth/callback"]   # unused with managed install; keep valid
@@ -115,7 +116,7 @@ API Gateway HTTP API. `$default` stage throttled at 50 rps / 100 burst (PR #1); 
 | `POST /shopify/webhooks` | `shopify_webhooks` | `verify_webhook_req` (HMAC; 401) + dedupe on `X-Shopify-Webhook-Id` | Enqueue to SQS; 200 within 5 s; unknown topic → 200, ignored | PR #1 |
 | `POST /pey/webhooks/{shopKey}` | `pey_webhooks` | Standard Webhooks with that shop's secret + dedupe on `webhook-id` | Enqueue a `PEY_PAID` job | PR #7 |
 | `GET /ext/charges`, `POST /ext/charges`, `POST /ext/charges/{id}/resend`, `POST /ext/charges/{id}/qr` | `ext_api` | `verify_checkout_ui_ext_req` (session token; `dest` = shop) + CORS `Access-Control-Allow-Origin: *` | Thank-you block API (§7) | planned |
-| `GET /s/{shopKey}/ucp/profile`, `/s/{shopKey}/ucp/v1/...` | `ucp_api` | `UCP-Agent` header required; platform allowlist (P0: only the AR2P platform profile) | UCP business endpoint (§6) | planned |
+| `GET /s/{shopKey}/ucp/profile`, `/s/{shopKey}/ucp/v1/...` | `ucp_api` | `UCP-Agent` header required; platform allowlist (P0: only the AR2P platform profile) | UCP business endpoint (§6); no cancel route yet | PR #8 |
 | SQS `jobs` | `worker` | — | All side effects and state transitions | PR #7 |
 | Scheduler (one-time + 5-min sweeper) | via SQS `jobs` (`EXPIRY_CHECK`, `SWEEP`) | — | Expiry polling | sweeper schedule in PR #4; timers and jobs in PR #7 |
 
@@ -145,22 +146,22 @@ Order metafields: `ar2p_checkout.charge_id`, `ar2p_checkout.numref`. Tag on paym
 ```
 create_checkout  → draftOrderCreate(input:{lineItems:[{variantId, quantity}], shippingAddress, email,
                     shippingLine:{title:"Envío", price:<shop.agentShippingFlat>}, tags:["ar2p-agent"],
-                    reserveInventoryUntil:<now+15m>, presentmentCurrencyCode: MXN})
+                    paymentTerms:{RECEIPT template}, presentmentCurrencyCode: MXN})
                     → read totals (subtotal, shipping, taxes, total) → UCP totals (minor units)
 update_checkout  → draftOrderUpdate(...)
-complete         → mandate auth verify → Charge(AGENT) → POST /codi/pn → complete_in_progress + Action
-on PAID          → draftOrderComplete(id) → order created as paid → checkout completed {order:{id, name}}
-cancel / expire  → draftOrderDelete(id) (after final expiry) and release reservation
+complete         → mandate auth verify → draftOrderComplete(id) → order payment-pending
+                   → Charge(order) → POST /codi/pn → complete_in_progress + Action
+on PAID          → existing settle: orderMarkAsPaid → checkout completed {order:{id, label, permalink_url}}
 ```
 
-- Verify `reserveInventoryUntil`, `presentmentCurrencyCode`, `shippingLine` and the `draftOrderComplete` arguments
-  for **2026-10** in spike S4 (Q-DRAFT).
-- **Complete the draft only after payment**, so unpaid agent checkouts never become orders. If `draftOrderComplete`
-  needs a payment gateway id, use the defaults and verify the order shows "Paid".
-- **The `paymentPending` question.** The old fallback was `draftOrderComplete(paymentPending: true)` then
-  `orderMarkAsPaid`. `paymentPending` is **deprecated in 2026-10** (shopify.dev, checked Nov 30). What replaces it,
-  and where a manual method's `paymentGatewayId` comes from, is open (Q-SHOP-DRAFT-PENDING, spike S4). Until then:
-  complete only after payment, so the fallback isn't needed.
+- **No stock is held before authorization:** no `reserveInventoryUntil` (PR #8).
+- **The `paymentPending` answer (S04, [ADR 009](../adr/009-agent-orders-complete-with-receipt-terms.md)).**
+  `draftOrderComplete(paymentPending:)` is deprecated in 2026-10. The replacement is "due on receipt" payment
+  terms on the draft (`DraftOrderInput.paymentTerms`, template from `paymentTermsTemplates(paymentTermsType:
+  RECEIPT)`, read from the shop). The completed order is payment-pending, and the existing settle marks it paid.
+  **Danger:** a draft completed with neither terms nor a payment amount is marked paid immediately, so the app
+  refuses to complete any draft whose terms aren't `RECEIPT`. No `paymentGatewayId` is needed. The live check is
+  in [S04](../spikes/S04-draft-orders.md).
 - **Shipping:** P0 is a flat "agent shipping" price in Ajustes. P1: `draftOrderCalculate` → `availableShippingRates`.
 - **App Store policy:** creating orders off-checkout with draft orders conflicts with App Store requirement 1.1.2
   (no bypassing checkout). It's acceptable for **custom distribution** pilots. The compliant alternative is the
@@ -171,9 +172,11 @@ cancel / expire  → draftOrderDelete(id) (after final expiry) and release reser
 - Base `https://{APP_HOST}/s/{shopKey}/ucp/v1`; profile `https://{APP_HOST}/s/{shopKey}/ucp/profile`. Not at the
   merchant's `/.well-known/ucp`, because Shopify owns that path on the store domain (a documented deviation). P2:
   expose it through the App Proxy at `{shop}/apps/codi/ucp`.
-- Subset of the UCP 2026-08-25 REST binding: `POST /catalog/search` (Admin `products(query:)`, active and published,
-  MXN, ≤ 10 results), `POST /checkout-sessions`, `GET|PUT /checkout-sessions/{id}`,
-  `POST /checkout-sessions/{id}/complete`, `POST /checkout-sessions/{id}/cancel`.
+- Subset of the UCP 2026-08-25 REST binding: `POST /catalog/search` (Admin `products(query:)`: ACTIVE, published
+  on the Online Store, variants available for sale, MXN minor units, ≤ 10 results; the agent's text is sanitized so
+  it can't add Shopify search filters, and the filters are re-checked on the results), `POST /checkout-sessions`,
+  `GET|PUT /checkout-sessions/{id}`, `POST /checkout-sessions/{id}/complete` (PR #8).
+  `POST /checkout-sessions/{id}/cancel` is not built yet.
 - Responses carry `ucp` (`version`, `status`), `id`, `line_items`, `status`, `currency`, `totals`, `links` (required
   per `checkout.json`), `payment_handlers` with `checkout_binding`, `actions` when awaiting approval, and `order` when
   completed. `links` include the store's terms, privacy and refund policy URLs (`shop.shopPolicies`).

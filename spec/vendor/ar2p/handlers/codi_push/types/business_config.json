@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ar2p.dev/handlers/codi_push/types/business_config.json",
+  "title": "CoDi Push Business Config",
+  "description": "How a business is set up to receive CoDi push payments.",
+  "type": "object",
+  "required": ["environment", "currency", "beneficiary_name", "request_expiration_seconds"],
+  "properties": {
+    "environment": {
+      "type": "string",
+      "enum": ["production", "sandbox"],
+      "description": "PSP environment the business sends CoDi requests from."
+    },
+    "currency": {
+      "const": "MXN",
+      "description": "CoDi settles in Mexican pesos only."
+    },
+    "beneficiary_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "Name the payer's bank shows for the request. MUST truthfully name who charges."
+    },
+    "request_expiration_seconds": {
+      "type": "integer",
+      "minimum": 360,
+      "description": "Seconds the CoDi request stays payable. 360 is the reference PSP's minimum."
+    },
+    "max_amount": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100000000,
+      "default": 100000000,
+      "description": "Largest amount per request, in minor units (centavos). Default is 1,000,000.00 MXN."
+    },
+    "supports_qr": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether the business may also return a CoDi QR payload in the approval Action."
+    }
+  }
+}
