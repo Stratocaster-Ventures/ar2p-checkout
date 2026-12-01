@@ -61,6 +61,7 @@ def test_create_returns_shopify_totals_and_a_valid_ucp_checkout(world: World) ->
     assert sent["paymentTerms"] == {"paymentTermsTemplateId": "gid://shopify/PaymentTermsTemplate/1"}
     assert sent["shippingLine"]["priceWithCurrency"] == {"amount": "99.00", "currencyCode": "MXN"}
     assert sent["shippingAddress"]["countryCode"] == "MX" and sent["tags"] == ["ar2p-agent"]
+    assert "reserveInventoryUntil" not in sent  # no stock held for an unauthenticated agent
 
 
 def test_without_address_the_checkout_is_incomplete_and_cannot_complete(world: World) -> None:
@@ -346,3 +347,50 @@ def test_push_created_without_codi_id_uses_the_transaction_id_as_reference(world
     world.pey.outcomes = [PushCreated(transactionId="txn-9", codiId=None)]
     out = complete(world, create(world))
     assert out["actions"][ACTION][0]["config"]["codi_reference"] == "txn-9"
+
+
+# ---- review fixes: time budget, update vs complete -----------------------------------------------------
+
+
+def test_too_little_time_left_defers_the_push_and_complete_again_sends_it(world: World) -> None:
+    co = create(world)
+    world.ctx.time_left = lambda: 10.0  # Shopify ate the invocation's budget
+    out = complete(world, co)
+    assert out["status"] == "incomplete" and out["messages"][0]["severity"] == "recoverable"
+    assert not world.pey.pushes and world.shopify.calls["DraftComplete"] == 1
+    world.ctx.time_left = lambda: 28.0
+    out = complete(world, co)
+    assert out["status"] == "complete_in_progress" and len(world.pey.pushes) == 1
+    assert world.shopify.calls["DraftComplete"] == 1
+
+
+def test_complete_waits_while_an_update_is_changing_the_draft(world: World) -> None:
+    co = create(world)
+    assert world.ctx.store.lock_update(co["id"], world.clock())  # an update is talking to Shopify
+    out = complete(world, co)
+    assert world.shopify.calls["DraftComplete"] == 0 and not world.pey.pushes
+    assert out["status"] == "ready_for_complete"
+    with pytest.raises(UcpError) as e:  # and a second update waits too
+        checkouts.update(world.ctx, co["id"], checkout_body((world.plate, 1)))
+    assert e.value.status == 409
+    world.clock.advance(seconds=61)  # the update lease runs out (the update crashed)
+    assert complete(world, co)["status"] == "complete_in_progress"
+
+
+def test_update_never_starts_once_complete_has_claimed(world: World) -> None:
+    co = create(world)
+    assert world.ctx.store.claim_complete(co["id"], "pa_x", world.clock())
+    with pytest.raises(UcpError) as e:
+        checkouts.update(world.ctx, co["id"], checkout_body((world.plate, 1)))
+    assert e.value.status == 409 and world.shopify.calls["DraftUpdate"] == 0
+
+
+@pytest.mark.parametrize(
+    ("region", "expected"), [("CMX", {"provinceCode": "CMX"}), ("Jalisco", {"province": "Jalisco"})]
+)
+def test_region_code_or_name_reaches_shopify(world: World, region: str, expected: dict[str, str]) -> None:
+    body = checkout_body((world.mug, 1))
+    body["fulfillment"]["methods"][0]["destinations"][0]["address_region"] = region
+    checkouts.create(world.ctx, body)
+    sent = world.shopify.draft_inputs[0]["shippingAddress"]
+    assert {k: v for k, v in sent.items() if k.startswith("province")} == expected

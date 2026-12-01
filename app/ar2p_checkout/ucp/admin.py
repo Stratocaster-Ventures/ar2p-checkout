@@ -226,7 +226,8 @@ def _draft(d: dict[str, Any]) -> Draft:
 def _payload(out: dict[str, Any], field: str) -> dict[str, Any]:
     errors = out.get("userErrors") or []
     if errors:
-        raise DraftRejected(f"{field} userErrors: {[e.get('message') for e in errors]}")
+        # Field paths only: Shopify's messages can quote what the agent sent (address, email).
+        raise DraftRejected(f"{field} userErrors on {[e.get('field') for e in errors]}")
     node: dict[str, Any] | None = out.get("draftOrder")
     if node is None:
         raise ShopifyError(f"{field} returned no draftOrder")

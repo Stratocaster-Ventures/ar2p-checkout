@@ -21,6 +21,7 @@ import binascii
 import json
 import os
 import re
+from collections.abc import Callable
 from functools import cache
 from typing import Any
 
@@ -187,6 +188,7 @@ def route(
     checkout_store: CheckoutStore,
     plat: Platform | None,
     environment: str,
+    time_left: Callable[[], float] = lambda: float("inf"),
 ) -> dict[str, Any]:
     key = event.get("routeKey", "")
     params = event.get("pathParameters") or {}
@@ -206,7 +208,14 @@ def route(
             return _error(404, "not_found", "Ruta no encontrada.")
         if plat is None or agent_profile(headers) != plat.profile:
             return _error(403, "agent_not_allowed", "Este agente no está autorizado en esta tienda.")
-        ctx = Ctx(deps=deps, store=checkout_store, shop=shop, platform=plat, environment=environment)
+        ctx = Ctx(
+            deps=deps,
+            store=checkout_store,
+            shop=shop,
+            platform=plat,
+            environment=environment,
+            time_left=time_left,
+        )
         body = _body(event) if key in (SEARCH, CREATE, UPDATE, COMPLETE) else {}
         if key == SEARCH:
             return _json(200, catalog.search(ctx, body))
@@ -243,7 +252,8 @@ def route(
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     environment = "production" if os.environ.get("STAGE") == "prod" else "sandbox"
     try:
-        return route(event, worker.deps(), store(), platform(), environment)
+        seconds_left = lambda: context.get_remaining_time_in_millis() / 1000  # noqa: E731
+        return route(event, worker.deps(), store(), platform(), environment, seconds_left)
     except Exception:
         logger.exception("UCP request failed", extra={"event": "ucp.failed"})
         return _error(500, "internal_error", "Error interno; intenta de nuevo.")

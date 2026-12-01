@@ -2,9 +2,9 @@
 
 Attributes: `shop`, `draftOrderId`, `snapshot` (JSON: the line items and totals Shopify last
 calculated), `ready` (a shipping address is on the draft), `createdAt`, `expiresAt` (ISO UTC), `ttl`
-(epoch seconds = expiresAt + 7 d), and once completing: `jti` (the authorization behind the current CoDi
-request), `completeLeaseUntil`, `orderId`, `orderName`, `orderUrl`, `phoneLast4` ("XX78"). No address,
-email or full phone is stored: Shopify holds those on the draft and order (data minimization).
+(epoch seconds = expiresAt + 7 d), `updateLeaseUntil`, and once completing: `jti` (the authorization behind
+the current CoDi request), `completeLeaseUntil`, `orderId`, `orderName`, `orderUrl`, `phoneLast4` ("XX78").
+No address, email or full phone is stored: Shopify holds those on the draft and order (data minimization).
 """
 
 from __future__ import annotations
@@ -46,12 +46,32 @@ class CheckoutStore:
             ConditionExpression="attribute_not_exists(checkoutId)",
         )
 
+    def lock_update(self, checkout_id: str, now: datetime) -> bool:
+        """Take the short update lease, so `complete` can't start while Shopify is changing the draft
+        (and `update` can't start once `complete` has). False: payment started or another update runs."""
+        try:
+            self._table.update_item(
+                Key={"checkoutId": checkout_id},
+                UpdateExpression="SET updateLeaseUntil = :until",
+                ConditionExpression=(
+                    "attribute_exists(checkoutId) AND attribute_not_exists(jti) AND "
+                    "(attribute_not_exists(updateLeaseUntil) OR updateLeaseUntil < :now)"
+                ),
+                ExpressionAttributeValues={":now": _epoch(now), ":until": _epoch(now + COMPLETE_LEASE)},
+            )
+        except ClientError as e:
+            if _conditional_failed(e):
+                return False
+            raise
+        return True
+
     def save_snapshot(self, checkout_id: str, snapshot: str, ready: bool) -> bool:
         """Store Shopify's new totals. False if the checkout started completing meanwhile (no write)."""
         try:
             self._table.update_item(
                 Key={"checkoutId": checkout_id},
-                UpdateExpression="SET #snap = :s, #ready = :r",  # SNAPSHOT is a DynamoDB reserved word
+                # SNAPSHOT is a DynamoDB reserved word
+                UpdateExpression="SET #snap = :s, #ready = :r REMOVE updateLeaseUntil",
                 ExpressionAttributeNames={"#snap": "snapshot", "#ready": "ready"},
                 ConditionExpression="attribute_exists(checkoutId) AND attribute_not_exists(jti)",
                 ExpressionAttributeValues={":s": snapshot, ":r": ready},
@@ -70,7 +90,8 @@ class CheckoutStore:
                 UpdateExpression="SET jti = :j, completeLeaseUntil = :until",
                 ConditionExpression=(
                     "attribute_not_exists(orderId) AND "
-                    "(attribute_not_exists(completeLeaseUntil) OR completeLeaseUntil < :now)"
+                    "(attribute_not_exists(completeLeaseUntil) OR completeLeaseUntil < :now) AND "
+                    "(attribute_not_exists(updateLeaseUntil) OR updateLeaseUntil < :now)"
                 ),
                 ExpressionAttributeValues={
                     ":j": jti,

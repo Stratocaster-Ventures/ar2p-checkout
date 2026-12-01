@@ -29,8 +29,11 @@ MAX_LINES = 10
 MAX_QUANTITY = 10
 MAX_FIELD = 120
 SESSION_TTL = timedelta(hours=6)  # UCP's default checkout TTL
-RESERVE_FOR = timedelta(minutes=15)
+# No reserveInventoryUntil on drafts: UCP-Agent is a claim, so anyone could hold stock; inventory is committed
+# only by draftOrderComplete after a verified authorization (review of this PR; Q-UCP-AGENT-AUTH).
+PUSH_BUDGET = 25.0  # seconds left in the invocation needed to start a push: Pey create deadline 20 s + margin
 _VARIANT = re.compile(r"gid://shopify/ProductVariant/[0-9]{1,20}")
+_REGION_CODE = re.compile(r"[A-Z]{2,4}")
 _EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s]{1,190}")
 
 
@@ -66,6 +69,7 @@ class Ctx:
     platform: Platform | None  # None: misconfigured, so `complete` refuses (fail closed)
     environment: str  # handler config `environment`: "production" in prod, else "sandbox"
     new_id: Callable[[], str] = field(default=lambda: "chk_" + uuid.uuid4().hex)
+    time_left: Callable[[], float] = field(default=lambda: float("inf"))  # seconds left in this invocation
 
     @property
     def handler_id(self) -> str:
@@ -116,6 +120,14 @@ def _text(d: dict[str, Any], key: str) -> str | None:
     return v.strip()[:MAX_FIELD] or None if isinstance(v, str) else None
 
 
+def _region(region: str | None) -> dict[str, str]:
+    """A state code ("JAL", "CMX") → `provinceCode`; a state name ("Jalisco") → `province`, deprecated in
+    2026-10 but still accepted, because we don't map names to Shopify's zone codes (Q-UCP-REGION)."""
+    if region is None:
+        return {}
+    return {"provinceCode": region} if _REGION_CODE.fullmatch(region) else {"province": region}
+
+
 def parse_address(body: dict[str, Any]) -> dict[str, Any] | None:
     """The first shipping destination (UCP fulfillment shape) as a MailingAddressInput, Mexico only."""
     fulfillment = body.get("fulfillment")
@@ -135,7 +147,7 @@ def parse_address(body: dict[str, Any]) -> dict[str, Any] | None:
         "address1": _text(d, "street_address"),
         "address2": _text(d, "extended_address"),
         "city": _text(d, "address_locality"),
-        "provinceCode": _text(d, "address_region"),
+        **_region(_text(d, "address_region")),
         "zip": _text(d, "postal_code"),
         "countryCode": "MX",
     }

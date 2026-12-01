@@ -69,7 +69,8 @@ settles it through the unchanged worker path.
 ### 3. Draft input fields (all validated against 2026-10)
 
 `lineItems[{variantId, quantity}]`, `email`, `shippingAddress` (`MailingAddressInput`: `firstName lastName
-address1 address2 city provinceCode zip countryCode`), `shippingLine{title, priceWithCurrency{amount,
+address1 address2 city provinceCode zip countryCode`; `province`, a state name, is deprecated but
+still accepted and is used only when the agent sends a name instead of a code), `shippingLine{title, priceWithCurrency{amount,
 currencyCode}}` (`price` is deprecated), `tags`, `reserveInventoryUntil`, `presentmentCurrencyCode`,
 `paymentTerms{paymentTermsTemplateId}`. Totals read back: `subtotalPriceSet`, `totalShippingPriceSet`,
 `totalTaxSet`, `totalPriceSet` (`shopMoney`), `taxesIncluded`, `lineItems{title quantity variant{id}

@@ -32,7 +32,7 @@ from ar2p_checkout.ucp.common import (
     AR2P_VERSION,
     HANDLER,
     MANDATE_EXT,
-    RESERVE_FOR,
+    PUSH_BUDGET,
     SESSION_TTL,
     UCP_VERSION,
     BusinessError,
@@ -223,7 +223,6 @@ def _draft_input(
         },
         "presentmentCurrencyCode": "MXN",
         "tags": ["ar2p-agent"],
-        "reserveInventoryUntil": (ctx.deps.now() + RESERVE_FOR).isoformat(),
     }
     if address:
         out["shippingAddress"] = address
@@ -288,6 +287,8 @@ def update(ctx: Ctx, checkout_id: str, body: dict[str, Any]) -> dict[str, Any]:
     if ctx.deps.now() >= datetime.fromisoformat(item["expiresAt"]):
         raise BusinessError("checkout_expired", "Este checkout venció; crea uno nuevo.", "unrecoverable")
     lines, address, mail = parse_lines(body), parse_address(body), email(body)
+    if not ctx.store.lock_update(checkout_id, ctx.deps.now()):
+        raise UcpError(409, "checkout_locked", "El pago ya empezó o hay otro cambio en curso.")
     admin = ctx.deps.admin_for(ctx.shop)
     _sellable(admin, lines)
     draft = shopify.update_draft(admin, item["draftOrderId"], _draft_input(ctx, lines, address, mail))
@@ -423,6 +424,12 @@ def _complete(ctx: Ctx, item: dict[str, Any], charge: Charge | None, body: dict[
         )  # idempotent per order: a racing call gets the same charge back
     elif charge.state is State.EXPIRED:
         charge = deps.repo.resend(charge.charge_id, uuid.uuid4().hex, deps.now())
+    if ctx.time_left() < PUSH_BUDGET:
+        # Shopify was slow: a push started now could be cut off mid-call by the Lambda timeout and become
+        # uncertain. Leave the charge CREATED; the status says "try again" and the next complete pushes it.
+        logger.warning("Push deferred: not enough time left", extra={"event": "ucp.push_deferred",
+                       "checkoutId": checkout_id, "chargeId": charge.charge_id})  # fmt: skip
+        return render(ctx, ctx.store.get(checkout_id) or item, _charge(ctx, item))
     try:
         # The phone is the verified instrument's, never the order's; agent orders always push (no autoSend).
         payment.push_charge(
