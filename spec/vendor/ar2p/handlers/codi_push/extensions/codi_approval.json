@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ar2p.dev/handlers/codi_push/extensions/codi_approval.json",
+  "name": "dev.ar2p.codi_approval",
+  "version": "2026-12-01",
+  "title": "CoDi Approval Extension",
+  "description": "Extends checkout with the dev.ar2p.codi_approval.await_bank_approval Action type: the order is gated on the payer approving the CoDi request in their bank app.",
+  "requires": {
+    "protocol": { "min": "2026-08-25" },
+    "capabilities": { "dev.ucp.shopping.checkout": { "min": "2026-08-25" } }
+  },
+  "$defs": {
+    "await_bank_approval_instance": {
+      "allOf": [
+        { "$ref": "https://ucp.dev/2026-08-25/schemas/common/types/actions.json#/$defs/instance" },
+        {
+          "type": "object",
+          "required": ["config"],
+          "properties": { "config": { "$ref": "../actions/await_bank_approval.json" } }
+        }
+      ]
+    },
+    "dev.ucp.shopping.checkout": {
+      "title": "Checkout with CoDi Approval",
+      "allOf": [
+        { "$ref": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json" },
+        {
+          "type": "object",
+          "properties": {
+            "actions": {
+              "type": "object",
+              "ucp_request": "omit",
+              "properties": {
+                "dev.ar2p.codi_approval.await_bank_approval": {
+                  "type": "array",
+                  "description": "The outstanding CoDi request. At most one per checkout.",
+                  "minItems": 1,
+                  "maxItems": 1,
+                  "items": { "$ref": "#/$defs/await_bank_approval_instance" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "While the bank approval is outstanding the checkout is complete_in_progress and has no order.",
+          "if": {
+            "required": ["actions"],
+            "properties": { "actions": { "required": ["dev.ar2p.codi_approval.await_bank_approval"] } }
+          },
+          "then": {
+            "properties": { "status": { "const": "complete_in_progress" } },
+            "not": { "required": ["order"] }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -52,6 +52,8 @@ class Shop:
     # Secrets stay ciphertext until a caller asks; repr never shows them.
     _blobs: dict[str, bytes] = field(repr=False)
     _decrypt: Decrypt = field(repr=False)
+    agent_sales: bool = False  # `agentSalesEnabled`: the shop's UCP endpoint answers only when on
+    agent_shipping: str = "0.00"  # `agentShippingFlat`: flat MXN shipping on agent orders (decimal string)
 
     def secret(self, attr: str) -> SecretStr:
         blob = self._blobs.get(attr)
@@ -76,6 +78,8 @@ def shop_from_item(item: dict[str, Any], decrypt: Decrypt) -> Shop:
         display_name=str(item.get("name") or domain.split(".", 1)[0]),
         _blobs={k: _bytes(item[k]) for k in ("peyApiKey", "peyWebhookSecret", "accessToken") if k in item},
         _decrypt=decrypt,
+        agent_sales=item.get("agentSalesEnabled") is True,
+        agent_shipping=str(item.get("agentShippingFlat") or "0.00"),
     )
 
 

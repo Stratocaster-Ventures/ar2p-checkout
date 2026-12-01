@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ar2p.dev/handlers/codi_push/types/response_config.json",
+  "title": "CoDi Push Response Config",
+  "description": "Runtime config in checkout responses: the business config bound to this checkout.",
+  "allOf": [{ "$ref": "business_config.json" }],
+  "type": "object",
+  "required": ["checkout_binding"],
+  "properties": {
+    "checkout_binding": {
+      "$ref": "https://ucp.dev/2026-08-25/schemas/common/types/binding.json",
+      "description": "The checkout this config is bound to. type is dev.ucp.shopping.checkout and id is the checkout id; the platform copies it into the purchase authorization."
+    }
+  }
+}

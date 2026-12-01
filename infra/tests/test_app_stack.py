@@ -121,6 +121,7 @@ def test_secrets_key_only_named_roles_decrypt_their_attributes(dev: Template, pr
         assert attrs == {
             "WorkerServiceRole": ["peyApiKey", "accessToken"],
             "PeyWebhooksServiceRole": ["peyWebhookSecret"],
+            "UcpApiServiceRole": ["peyApiKey", "accessToken"],
         }
         # No identity policy grants KMS: the key policy is the only door.
         kms = [
@@ -195,7 +196,7 @@ def test_alarms_notify_alerts_topic(dev: Template, prod: Template) -> None:
         (topic,) = template.find_resources("AWS::SNS::Topic")
         template.resource_count_is("AWS::SNS::Subscription", 0)  # Jose subscribes after deploy
         alarms = template.find_resources("AWS::CloudWatch::Alarm").values()
-        assert len(alarms) == 4  # DLQ, ChargeNeedsAttention, worker errors, sweep failures
+        assert len(alarms) == 5  # DLQ, ChargeNeedsAttention, worker errors, sweep failures, UCP API errors
         for alarm in alarms:
             assert alarm["Properties"]["AlarmActions"] == [{"Ref": topic}]
     dev.has_resource_properties(
@@ -296,3 +297,33 @@ def test_pey_webhook_route(dev: Template, prod: Template) -> None:
         "AWS::Lambda::Function",
         {"Handler": "ar2p_checkout.pey_webhooks.handler", "ReservedConcurrentExecutions": 10},
     )
+
+
+def test_ucp_routes_lambda_and_least_privilege(dev: Template, prod: Template) -> None:
+    for key in (
+        "GET /s/{shopKey}/ucp/profile",
+        "POST /s/{shopKey}/ucp/v1/catalog/search",
+        "POST /s/{shopKey}/ucp/v1/checkout-sessions",
+        "GET /s/{shopKey}/ucp/v1/checkout-sessions/{id}",
+        "PUT /s/{shopKey}/ucp/v1/checkout-sessions/{id}",
+        "POST /s/{shopKey}/ucp/v1/checkout-sessions/{id}/complete",
+    ):
+        dev.has_resource_properties("AWS::ApiGatewayV2::Route", {"RouteKey": key})
+    (fn,) = [
+        f
+        for f in prod.find_resources("AWS::Lambda::Function").values()
+        if f["Properties"]["Handler"] == "ar2p_checkout.ucp.api.handler"
+    ]
+    assert fn["Properties"]["Timeout"] == 29  # under API Gateway's 30 s, over the Pey create deadline
+    env = fn["Properties"]["Environment"]["Variables"]
+    assert "PEY_BASE_URL" not in env and "PEY_MAX_LIVE_AMOUNT" not in env  # prod: the client's own guards
+    assert env["UCP_PLATFORM_JWKS"] == '{"keys": []}'  # no context → fails closed
+    role = _role_logical_id(dev, "UcpApiServiceRole")
+    actions = {
+        a
+        for p in dev.find_resources("AWS::IAM::Policy").values()
+        if {"Ref": role} in p["Properties"]["Roles"]
+        for s in p["Properties"]["PolicyDocument"]["Statement"]
+        for a in _as_list(s["Action"])
+    }
+    assert actions == {"dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query"}

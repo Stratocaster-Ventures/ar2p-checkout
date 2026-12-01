@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ar2p.dev/mandate/schema.json",
+  "title": "Spending Mandate",
+  "description": "Rules a user sets outside the chat that limit which purchase requests an agent may send for them. It never authorizes money movement: the payer's bank approval still does. Amounts are integer minor units (centavos).",
+  "version": "2026-12-01",
+  "$defs": {
+    "optional_limit": {
+      "description": "Cap for a calendar period in minor units; null means no cap for that period.",
+      "anyOf": [
+        { "$ref": "https://ucp.dev/2026-08-25/schemas/common/types/amount.json" },
+        { "type": "null" }
+      ]
+    },
+    "phone_binding": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "minLength": 71,
+      "maxLength": 71,
+      "description": "\"sha256:\" + hex(SHA-256(mandate.id + \":\" + phone10)). Lets a business match the instrument phone without the mandate exposing it."
+    }
+  },
+  "type": "object",
+  "required": [
+    "type",
+    "version",
+    "id",
+    "issuer",
+    "created_at",
+    "expires_at",
+    "status",
+    "payer",
+    "currency",
+    "limits",
+    "merchants",
+    "handlers",
+    "require_bank_approval",
+    "timezone"
+  ],
+  "properties": {
+    "type": { "const": "spending_mandate" },
+    "version": { "const": "2026-12-01" },
+    "id": { "type": "string", "pattern": "^mdt_[0-9A-Za-z]+(?!\\n)$" },
+    "issuer": { "type": "string", "format": "uri", "description": "Origin of the platform that signs the mandate." },
+    "created_at": { "type": "string", "format": "date-time" },
+    "expires_at": { "type": "string", "format": "date-time" },
+    "status": { "type": "string", "enum": ["pending_verification", "active", "revoked", "expired"] },
+    "payer": {
+      "type": "object",
+      "required": ["phone_binding", "phone_last4", "verification"],
+      "properties": {
+        "phone_binding": { "$ref": "#/$defs/phone_binding" },
+        "phone_last4": { "type": "string", "pattern": "^[0-9X]{4}$", "minLength": 4, "maxLength": 4 },
+        "verified_at": {
+          "type": ["string", "null"],
+          "format": "date-time",
+          "description": "When the 0.01 MXN verification push was paid; null while pending_verification."
+        },
+        "verification": { "const": "codi_push_0_01" }
+      }
+    },
+    "currency": { "const": "MXN" },
+    "limits": {
+      "type": "object",
+      "required": ["per_purchase"],
+      "properties": {
+        "per_purchase": {
+          "allOf": [{ "$ref": "https://ucp.dev/2026-08-25/schemas/common/types/amount.json" }],
+          "minimum": 1
+        },
+        "per_day": { "$ref": "#/$defs/optional_limit" },
+        "per_week": { "$ref": "#/$defs/optional_limit" },
+        "per_month": { "$ref": "#/$defs/optional_limit" }
+      }
+    },
+    "merchants": {
+      "type": "object",
+      "required": ["mode", "allow"],
+      "properties": {
+        "mode": { "const": "allowlist" },
+        "allow": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "name"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "description": "The business's handler instance id." },
+              "name": { "type": "string", "minLength": 1 },
+              "profile": { "type": "string", "format": "uri", "description": "The business's UCP profile URL." }
+            }
+          }
+        }
+      }
+    },
+    "handlers": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "https://ucp.dev/2026-08-25/schemas/common/types/reverse_domain_name.json" }
+    },
+    "require_bank_approval": {
+      "const": true,
+      "description": "A mandate never permits paying without the payer's bank approval."
+    },
+    "timezone": {
+      "type": "string",
+      "minLength": 1,
+      "description": "IANA zone for calendar periods: day 00:00-24:00, ISO week from Monday, calendar month."
+    }
+  }
+}

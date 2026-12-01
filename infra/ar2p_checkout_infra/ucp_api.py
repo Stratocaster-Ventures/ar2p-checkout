@@ -1,0 +1,97 @@
+"""UCP business endpoint (agent path): one Lambda behind the shared HTTP API, per-shop routes (ADR 009).
+
+The Lambda sends the CoDi push itself during `complete`, so it gets the worker's Pey and scheduler settings
+and the same least-privilege grants: Charges (charge FSM), Shops (lookup by key, numRefSeq), Checkouts
+(sessions), the schedule writer (expiry timers), and KMS decrypt of `peyApiKey` and `accessToken` only,
+via the key policy.
+The platform allowlist (profile URL, issuer, public JWKS) comes from CDK context: public data, not secrets.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
+import aws_cdk as cdk
+from aws_cdk import aws_apigatewayv2 as apigw
+from aws_cdk import aws_apigatewayv2_integrations as integrations
+from aws_cdk import aws_cloudwatch as cloudwatch
+from aws_cdk import aws_cloudwatch_actions as cw_actions
+from aws_cdk import aws_iam as iam
+from aws_cdk import aws_lambda as lambda_
+
+from ar2p_checkout_infra.lambda_code import app_code
+
+if TYPE_CHECKING:
+    from ar2p_checkout_infra.app_stack import CheckoutAppStack
+
+PREFIX = "/s/{shopKey}/ucp"
+ROUTES: tuple[tuple[str, apigw.HttpMethod], ...] = (
+    (f"{PREFIX}/profile", apigw.HttpMethod.GET),
+    (f"{PREFIX}/v1/catalog/search", apigw.HttpMethod.POST),
+    (f"{PREFIX}/v1/checkout-sessions", apigw.HttpMethod.POST),
+    (f"{PREFIX}/v1/checkout-sessions/{{id}}", apigw.HttpMethod.GET),
+    (f"{PREFIX}/v1/checkout-sessions/{{id}}", apigw.HttpMethod.PUT),
+    (f"{PREFIX}/v1/checkout-sessions/{{id}}/complete", apigw.HttpMethod.POST),
+)
+
+
+def add_ucp_api(
+    stack: CheckoutAppStack,
+    *,
+    api: apigw.HttpApi,
+    worker_env: dict[str, str],
+    alert_action: cw_actions.SnsAction,
+    log_group: Callable[[str], Any],
+) -> lambda_.Function:
+    ctx = stack.node.try_get_context
+    fn = lambda_.Function(
+        stack,
+        "UcpApi",
+        runtime=lambda_.Runtime.PYTHON_3_12,
+        architecture=lambda_.Architecture.ARM_64,
+        handler="ar2p_checkout.ucp.api.handler",
+        code=app_code(),
+        memory_size=512,
+        # API Gateway gives an integration 30 s; the Pey create deadline (20 s) fits, the push lease (90 s)
+        # outlives a timed-out invocation, so a cut-off push is never resent (ADR 008).
+        timeout=cdk.Duration.seconds(29),
+        environment=worker_env
+        | {
+            "CHECKOUTS_TABLE": stack.checkouts.table_name,
+            "POWERTOOLS_SERVICE_NAME": "ucp-api",
+            "UCP_PLATFORM_PROFILE": ctx("ucp_platform_profile") or "",
+            "UCP_PLATFORM_ISSUER": ctx("ucp_platform_issuer") or "",
+            "UCP_PLATFORM_JWKS": ctx("ucp_platform_jwks") or '{"keys": []}',
+        },
+        log_group=log_group("UcpApiLogs"),
+    )
+    stack.charges.grant(fn, "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query")
+    stack.shops.grant(fn, "dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:Query")  # byShopKey, numRefSeq
+    stack.checkouts.grant(fn, "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem")
+    fn.role.add_managed_policy(stack.schedule_writer)  # type: ignore[union-attr]
+    stack.secrets_key.add_to_resource_policy(
+        iam.PolicyStatement(
+            principals=[fn.role],  # type: ignore[list-item]
+            actions=["kms:Decrypt"],
+            resources=["*"],  # in a key policy, "*" means this key
+            conditions={
+                "ForAllValues:StringEquals": {"kms:EncryptionContextKeys": ["shop", "attr"]},
+                "StringEquals": {"kms:EncryptionContext:attr": ["peyApiKey", "accessToken"]},
+            },
+        )
+    )
+    integration = integrations.HttpLambdaIntegration("UcpApiIntegration", fn)
+    for path, method in ROUTES:
+        api.add_routes(path=path, methods=[method], integration=integration)
+    cloudwatch.Alarm(
+        stack,
+        "UcpApiErrors",
+        metric=fn.metric_errors(period=cdk.Duration.minutes(5)),
+        threshold=0,
+        comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+        evaluation_periods=1,
+        treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
+    ).add_alarm_action(alert_action)
+    cdk.CfnOutput(stack, "UcpProfileUrlTemplate", value=f"{api.api_endpoint}{PREFIX}/profile")
+    return fn

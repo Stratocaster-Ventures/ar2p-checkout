@@ -1,0 +1,174 @@
+{
+  "schemas/capability.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/capability.json",
+    "sha256": "f5b24affb8f8e2c184e97d70d07d685018f8275ef562517a2f94bdfb45af59bc"
+  },
+  "schemas/common/types/actions.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/actions.json",
+    "sha256": "d3f12f12f9c7358e60474df882e188095abe0d0c936276576de4a906bbe9ced3"
+  },
+  "schemas/common/types/amount.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/amount.json",
+    "sha256": "cc39a25f0668f8a03575d39719930870a09be2b1e567c57792172cb9feaaaa8a"
+  },
+  "schemas/common/types/available_payment_instrument.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/available_payment_instrument.json",
+    "sha256": "727eb9ccb07d675a748ca9443f1e762e46295f6e600239cad861aaefdf5c2e21"
+  },
+  "schemas/common/types/binding.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/binding.json",
+    "sha256": "1d5f39a5c87cc65a6053564f82cbc90628707b65847d508818a3ae809530543e"
+  },
+  "schemas/common/types/constraint_expression.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/constraint_expression.json",
+    "sha256": "391a12ca209af5b1ae60b2e036ed26cd856bf39ad7fdc9a5273ffdc1adb475f0"
+  },
+  "schemas/common/types/context.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/context.json",
+    "sha256": "d59030afaa05758537ff4592da6df88efcbce3aaba20da1aa9b7551ae6a59de9"
+  },
+  "schemas/common/types/description.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/description.json",
+    "sha256": "f4cadff07bf74bbe0eda74126c6c43a49af6120b15785c0cf28368bc264c69b5"
+  },
+  "schemas/common/types/error_code.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/error_code.json",
+    "sha256": "46a51d93367c9569997fd0d72f9469c6809881646c4f39046c21377bc1c73590"
+  },
+  "schemas/common/types/info_code.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/info_code.json",
+    "sha256": "3a441bbdc9a682d5ecdd1cd834c4cfb8be744d6d11f5629be97d65fc457c88e9"
+  },
+  "schemas/common/types/link.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/link.json",
+    "sha256": "988a43ba9c9d7bb8fcd8a7fbd6d251697c80a7b2716c89cc458b11e1a95ca299"
+  },
+  "schemas/common/types/locality.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/locality.json",
+    "sha256": "87956b9b0ed100cb83ac6add3fbf98d8bf75d973d53b24bfa5c01144dd709f35"
+  },
+  "schemas/common/types/measure.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/measure.json",
+    "sha256": "9cda8a3665bc4941e6ed28d196e3d194766ea781441ae6ffc08d49b1f094ca70"
+  },
+  "schemas/common/types/message.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/message.json",
+    "sha256": "d687736e4e640b97412aecb0307dcd2129f345d438583caa4b64baf0db7a1c4d"
+  },
+  "schemas/common/types/message_error.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/message_error.json",
+    "sha256": "5064e30795fed51883bd15fabc994e70dc9f0dc5486079eee82bf2ce57246dc8"
+  },
+  "schemas/common/types/message_info.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/message_info.json",
+    "sha256": "b4d06bef89cf59e7c3453b8df5a20dcb43f0ef2cc4533debe8bb32963fb747ac"
+  },
+  "schemas/common/types/message_warning.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/message_warning.json",
+    "sha256": "8cdac84048804dda2c1b258baff8dd6791cafbaff14036f054ebec08309a811f"
+  },
+  "schemas/common/types/payment.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/payment.json",
+    "sha256": "bac878a17c48ecc22afd4e9e49a8969aa81a4de9bd85922800f8029063d3ecb5"
+  },
+  "schemas/common/types/payment_credential.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/payment_credential.json",
+    "sha256": "7f7cec212da07561c2c5227e817f8468baa10ab148c429408f38ace0852a6343"
+  },
+  "schemas/common/types/payment_instrument.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/payment_instrument.json",
+    "sha256": "e79f681f7df81a53f4a205f2651ed045368368315547b916e07dc91c37f29be8"
+  },
+  "schemas/common/types/policy.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/policy.json",
+    "sha256": "524892967695f945f7b2aa6d85c1123631a357215997a900380529214ad14c28"
+  },
+  "schemas/common/types/postal_address.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/postal_address.json",
+    "sha256": "c71fd6dcca7cc7998a221e77a5010ae08cd55b88c19d196184c3e93b6b116d8c"
+  },
+  "schemas/common/types/quantity_unit.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/quantity_unit.json",
+    "sha256": "f28ca0d2e06a1b39fff7cc1ed715f9b32c484a2a727d4e61facc58b39f240858"
+  },
+  "schemas/common/types/request_constraints.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/request_constraints.json",
+    "sha256": "24f1ef592b5707629dfdecbf55670a60c7769ceef80eec58fa709dd4f7e24f58"
+  },
+  "schemas/common/types/reverse_domain_name.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/reverse_domain_name.json",
+    "sha256": "b520a5ed76d1c34f9aeaa662b1797f5dc25c5a2f1331a01215337b86869a3834"
+  },
+  "schemas/common/types/signals.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/signals.json",
+    "sha256": "fd2fc6a4dbfa6006bcfe5404e1a96ef5e3c53121aaa67a586402cb328e727162"
+  },
+  "schemas/common/types/signed_amount.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/signed_amount.json",
+    "sha256": "965728e0da5c6b10ee36258beb7f682978d3511a99332b04957fd67df6b0b50f"
+  },
+  "schemas/common/types/total.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/total.json",
+    "sha256": "539b68969cfdfb2471a539eb516ee131a8b4c96a001e4e2b1d8df4954d28fb02"
+  },
+  "schemas/common/types/totals.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/totals.json",
+    "sha256": "dbfad84113d905a44de04eaaa710a764e213f7a760db77fe6e07de89f256436e"
+  },
+  "schemas/common/types/unit.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/unit.json",
+    "sha256": "af7d376ecae774df655ee3b6bdb15fc928d950fff4bc0ecbda5e3e0605cad109"
+  },
+  "schemas/common/types/warning_code.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/common/types/warning_code.json",
+    "sha256": "48e5d8bf8be92be6276b06922ea0808d9d39d3a436024d73b53852a0e43ba952"
+  },
+  "schemas/payment_handler.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/payment_handler.json",
+    "sha256": "1f37f95945e3f8233c338dcf91954b55762a3ca0d23a8b2f9bf1115de40cc5cb"
+  },
+  "schemas/profile.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/profile.json",
+    "sha256": "9c4ff5304a61da2b161407a5da069bfd94d8a6972f927babec75b840a1293fcf"
+  },
+  "schemas/service.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/service.json",
+    "sha256": "35ee281591d245719890e7574800366d8dcdcfa0a94e86c6fe224f70e8904aec"
+  },
+  "schemas/shopping/checkout.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json",
+    "sha256": "a0a8c800d523b2c1bf0758993b69d3828228722b26daacc9589e29e5f5945079"
+  },
+  "schemas/shopping/types/attribution.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/shopping/types/attribution.json",
+    "sha256": "4d75dee81a9b9d344a32b6300afe1de45b72dfe69548746e237635a26890a1b5"
+  },
+  "schemas/shopping/types/buyer.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/shopping/types/buyer.json",
+    "sha256": "46314b9c2fe6b2669e52815dc061d2a095334f6d1f7758675ea9e6d3f35c7a94"
+  },
+  "schemas/shopping/types/item.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/shopping/types/item.json",
+    "sha256": "da5908c96126325bd6aadf8eb9ca5aba0500c0f30eb68e3c919d796e03f4c674"
+  },
+  "schemas/shopping/types/line_item.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/shopping/types/line_item.json",
+    "sha256": "3a9c7bac63c736a847ccc704bf947de7f681c260803f0f6d1aae8453aa684ab7"
+  },
+  "schemas/shopping/types/order_confirmation.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/shopping/types/order_confirmation.json",
+    "sha256": "f07b288c9d2dd76adaecab3d21bf6bbd699f6240463da1302b40ba4be2ef2499"
+  },
+  "schemas/shopping/types/unit_price.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/shopping/types/unit_price.json",
+    "sha256": "3a3c0824011f2e55801d3b27c4a2ff0868c3f1e3c8d16fa5dd27ad4995765c51"
+  },
+  "schemas/transports/embedded_config.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/transports/embedded_config.json",
+    "sha256": "a35560a5131b0bb89ac0e231afb64f2a5fed4557064a937aaa585fc1237543cc"
+  },
+  "schemas/ucp.json": {
+    "url": "https://ucp.dev/2026-08-25/schemas/ucp.json",
+    "sha256": "6d9ff98e0e7677525b4467a0f164fd3dbedcabe9c50d75bcdcd5ea6dc82c38d8"
+  }
+}

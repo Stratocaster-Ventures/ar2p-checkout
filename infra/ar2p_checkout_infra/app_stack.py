@@ -20,6 +20,7 @@ from aws_cdk import aws_sqs as sqs
 from constructs import Construct
 
 from ar2p_checkout_infra.lambda_code import app_code
+from ar2p_checkout_infra.ucp_api import add_ucp_api
 
 
 class CheckoutAppStack(cdk.Stack):
@@ -292,9 +293,10 @@ class CheckoutAppStack(cdk.Stack):
         )
         cdk.CfnOutput(self, "ShopifyWebhooksUrl", value=f"{api.api_endpoint}/shopify/webhooks")
 
-        self._checkout_payment(
+        worker_env = self._checkout_payment(
             stage=stage, api=api, jobs=jobs, events=events, alert_action=alert_action, log_group=_log_group
         )
+        add_ucp_api(self, api=api, worker_env=worker_env, alert_action=alert_action, log_group=_log_group)
 
     def _checkout_payment(
         self,
@@ -305,8 +307,10 @@ class CheckoutAppStack(cdk.Stack):
         events: dynamodb.TableV2,
         alert_action: cw_actions.SnsAction,
         log_group: Any,
-    ) -> None:
-        """Worker (SQS consumer) and Pey webhook endpoint: the CoDi checkout path (codi-checkout-payment)."""
+    ) -> dict[str, str]:
+        """Worker (SQS consumer) and Pey webhook endpoint: the CoDi checkout path (codi-checkout-payment).
+
+        Returns the worker's environment, which the UCP Lambda reuses (it sends pushes too)."""
         prod = stage == "prod"
         worker_env = {
             "CHARGES_TABLE": self.charges.table_name,
@@ -422,3 +426,4 @@ class CheckoutAppStack(cdk.Stack):
             treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
         ).add_alarm_action(alert_action)
         cdk.CfnOutput(self, "PeyWebhooksUrlTemplate", value=f"{api.api_endpoint}/pey/webhooks/{{shopKey}}")
+        return worker_env

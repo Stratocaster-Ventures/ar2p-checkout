@@ -73,7 +73,7 @@ class ShopifyAdmin:
     def __repr__(self) -> str:
         return f"ShopifyAdmin({self._url!r})"
 
-    def _call(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+    def call(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
         try:
             resp = self._http.post(
                 self._url, json={"query": query, "variables": variables}, headers=self._headers
@@ -89,7 +89,7 @@ class ShopifyAdmin:
         return data
 
     def order(self, order_id: str) -> Order | None:
-        o = self._call(ORDER_QUERY, {"id": order_gid(order_id)}).get("order")
+        o = self.call(ORDER_QUERY, {"id": order_gid(order_id)}).get("order")
         if o is None:
             return None
         money = (o.get("totalOutstandingSet") or {}).get("shopMoney") or {}
@@ -112,7 +112,7 @@ class ShopifyAdmin:
         )
 
     def mark_paid(self, order_id: str) -> None:
-        out = self._call(MARK_PAID_MUTATION, {"input": {"id": order_gid(order_id)}})["orderMarkAsPaid"]
+        out = self.call(MARK_PAID_MUTATION, {"input": {"id": order_gid(order_id)}})["orderMarkAsPaid"]
         errors = out.get("userErrors") or []
         if errors:
             raise ShopifyError(f"orderMarkAsPaid userErrors: {[e.get('message') for e in errors]}")

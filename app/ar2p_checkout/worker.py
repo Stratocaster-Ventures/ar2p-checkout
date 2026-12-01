@@ -91,7 +91,7 @@ def _needs_attention(charge: Charge) -> None:
 
 
 @cache
-def _deps() -> payment.Deps:
+def deps() -> payment.Deps:
     ddb = boto3.resource("dynamodb", config=_AWS_CONFIG)
     return payment.Deps(
         repo=ChargeRepository(dynamodb=ddb),
@@ -138,7 +138,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     failures = []
     for record in event.get("Records", []):
         try:
-            dispatch(_deps(), json.loads(record["body"]))
+            dispatch(deps(), json.loads(record["body"]))
         except payment.RetryLater as e:
             logger.warning("Retry later", extra={"event": "job.retry", "reason": str(e)})
             failures.append({"itemIdentifier": record["messageId"]})

@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ar2p.dev/handlers/codi_push/types/codi_phone_instrument.json",
+  "title": "CoDi Phone Instrument",
+  "description": "Payment instrument for dev.ar2p.codi_push: the payer's CoDi phone.",
+  "$defs": {
+    "constraint_target": {
+      "title": "CoDi Phone Constraint Target",
+      "description": "Members availability constraints may name. Reserved; no business uses it yet.",
+      "type": "object",
+      "properties": {
+        "phone_prefix": { "type": "string", "pattern": "^[0-9]{1,10}(?!\\n)$" }
+      }
+    }
+  },
+  "allOf": [{ "$ref": "https://ucp.dev/2026-08-25/schemas/common/types/payment_instrument.json" }],
+  "type": "object",
+  "required": ["type"],
+  "properties": {
+    "type": { "const": "codi_phone" },
+    "credential": { "$ref": "codi_phone_credential.json" },
+    "display": {
+      "type": "object",
+      "properties": {
+        "phone_last4": {
+          "type": "string",
+          "pattern": "^[0-9X]{4}$",
+          "minLength": 4,
+          "maxLength": 4,
+          "description": "Last four characters of the phone. The reference platform masks all but the last two (XX78)."
+        },
+        "label": { "type": "string", "description": "Display label, e.g. 'CoDi •••• XX78'." }
+      }
+    }
+  }
+}
