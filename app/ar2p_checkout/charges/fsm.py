@@ -232,8 +232,8 @@ class OrderStatus(StrEnum):
 class Claim(StrEnum):
     """Result of claiming the order's single settlement slot for a charge."""
 
-    NEW = "NEW"  # this charge just took the slot
-    MINE = "MINE"  # this charge took it earlier (retry after a crash or a failed mark-paid)
+    NEW = "NEW"  # this charge holds the slot and has not called mark-paid yet
+    MINE = "MINE"  # this charge already called mark-paid once (retry after a crash or a failed call)
     OTHER = "OTHER"  # another charge of the same order holds it
 
 

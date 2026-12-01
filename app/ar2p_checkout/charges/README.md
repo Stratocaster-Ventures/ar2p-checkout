@@ -77,15 +77,17 @@ Errors: `ForbiddenTransition`, `TooEarly`, `ResendNotAllowed`, `ConcurrentUpdate
   REQUESTED (PAID, SETTLED, SUPERSEDED, …), so timers of paid charges don't retry into the DLQ (`fsm.REPLAYS`). Duplicate and out-of-order webhooks are
   safe to process. Webhook-id dedupe in `Events` sits in front of this and is not part of this package.
 - **One order head item** in the Charges table (`chargeId = order#{shop}#{orderId}`, no `state`, so it stays out of
-  the sparse GSIs) holds `headChargeId` and `settledBy`:
+  the sparse GSIs) holds `headChargeId`, `settledBy`, `settleLeaseUntil` and `markAttemptedBy`:
   - `create` puts it only if absent, so `orders/create` delivered twice makes one charge.
   - `resend` moves `headChargeId` only from the expected old charge, and marks the old charge in the same
     transaction, so concurrent resends create one successor and there is at most one `REQUESTED` per order.
   - `settle` claims `settledBy` (with a 60 s lease) before it reads the Shopify order or calls `mark_paid`. A second paid charge of the same
     order finds the slot taken and goes to `NEEDS_ATTENTION`; so does a charge whose order was already paid or
     cancelled. `mark_paid` is called at most once per order unless the first call failed or outlived the lease.
-- **Crash recovery.** If `mark_paid` raises, the charge stays `PAID` with the claim. After the lease, `settle`
-  re-reads the order: still open → retry `mark_paid`; paid → record `SETTLED` without calling it again.
+- **Crash recovery.** Just before calling `mark_paid`, `settle` writes `markAttemptedBy` on the order head. If the
+  call raises or the worker dies, the charge stays `PAID` with the claim. After the lease, `settle` re-reads the
+  order: still open → retry `mark_paid`; paid and we had attempted → record `SETTLED` without calling it again;
+  paid but we never attempted (someone else paid it) → `NEEDS_ATTENTION`.
 - **Money** is integer centavos on the charge and in DynamoDB. A payment whose amount differs goes to
   `NEEDS_ATTENTION` and is never marked paid.
 

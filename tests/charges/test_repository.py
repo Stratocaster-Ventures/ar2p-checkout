@@ -238,6 +238,41 @@ def test_naive_datetime_rejected(repo: ChargeRepository) -> None:
         repo.create(Charge("N", SHOP, "3003", 100, created_at=datetime(2026, 12, 1)))  # noqa: DTZ001
 
 
+def test_crash_before_mark_paid_then_merchant_paid_needs_attention(repo: ChargeRepository) -> None:
+    c = requested(repo)
+    repo.record_payment(c.charge_id, 64900, T0)
+    order = Order()
+
+    def read_then_crash(_c: Charge) -> OrderStatus:
+        raise RuntimeError("lambda died after taking the lease, before calling mark_paid")
+
+    with pytest.raises(RuntimeError):
+        repo.settle(c.charge_id, T0, read_then_crash, order.mark_paid)
+    order.status = OrderStatus.PAID  # merchant marked it paid by hand meanwhile
+    later = T0 + SETTLE_LEASE + timedelta(seconds=1)
+    out = repo.settle(c.charge_id, later, order.read, order.mark_paid)
+    assert (out.state, out.error) == (State.NEEDS_ATTENTION, "order_already_closed")
+    assert order.marked == []
+
+
+def test_attempted_mark_paid_then_order_paid_is_settled(repo: ChargeRepository) -> None:
+    c = requested(repo)
+    repo.record_payment(c.charge_id, 64900, T0)
+    order = Order()
+
+    def lost_response(ch: Charge) -> None:
+        order.mark_paid(ch)  # Shopify applied it, but our call errored
+        raise TimeoutError("shopify response lost")
+
+    with pytest.raises(TimeoutError):
+        repo.settle(c.charge_id, T0, order.read, lost_response)
+    head = repo._head_item(SHOP, "1001")
+    assert head is not None and head["markAttemptedBy"] == c.charge_id
+    later = T0 + SETTLE_LEASE + timedelta(seconds=1)
+    assert repo.settle(c.charge_id, later, order.read, order.mark_paid).state is State.SETTLED
+    assert order.marked == [c.charge_id]
+
+
 def test_resend_supersedes_and_moves_head(repo: ChargeRepository) -> None:
     c = requested(repo)
     with pytest.raises(ResendNotAllowed):

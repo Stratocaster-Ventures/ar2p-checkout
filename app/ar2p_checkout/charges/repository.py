@@ -259,7 +259,10 @@ class ChargeRepository:
                 },
                 ReturnValues="ALL_OLD",
             )
-            return Claim.MINE if "settledBy" in out.get("Attributes", {}) else Claim.NEW
+            # MINE only if an earlier attempt of ours got as far as calling mark_paid; otherwise the order's
+            # current status is not our doing, so judge it as a fresh claim
+            attempted = out.get("Attributes", {}).get("markAttemptedBy") == charge.charge_id
+            return Claim.MINE if attempted else Claim.NEW
         except ClientError as e:
             if not _is_conditional_failure(e):
                 raise
@@ -289,6 +292,12 @@ class ChargeRepository:
         claim = self._claim(charge, now)  # before reading the order: only the lease holder reads and marks it
         decision = fsm.settlement_decision(claim, read_order_status(charge))
         if decision is Decision.MARK_PAID:
+            self._charges.update_item(
+                Key={"chargeId": _order_key(charge.shop, charge.order_id)},
+                UpdateExpression="SET markAttemptedBy = :me",
+                ConditionExpression="settledBy = :me",
+                ExpressionAttributeValues={":me": charge.charge_id},
+            )
             mark_paid(charge)
         event = (
             Event.ORDER_ALREADY_CLOSED if decision is Decision.NEEDS_ATTENTION else Event.ORDER_MARKED_PAID
