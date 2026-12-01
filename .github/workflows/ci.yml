@@ -18,6 +18,11 @@ jobs:
     timeout-minutes: 15
     env:
       STAGE: ci  # PEY_API_KEY is never set in CI; the client refuses live calls without it.
+    services:
+      # DynamoDB-backed tests fail (not skip) when CI is set and this isn't reachable.
+      dynamodb:
+        image: amazon/dynamodb-local:2.5.4
+        ports: ["8000:8000"]
     steps:
       - uses: actions/checkout@v4
         with:
