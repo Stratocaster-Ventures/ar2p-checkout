@@ -1,11 +1,14 @@
 # One entry point for humans, agents and CI. `make check` is the gate before every PR.
-.PHONY: install check lint fmt typecheck test synth up down secrets
+.PHONY: ar2p-link install check lint fmt typecheck test synth up down secrets
 
-UV := uv run --all-packages
+# Q-AR2P-DEP (ADR 007): the private `ar2p` library joins only when `vendor/ar2p` exists (`make ar2p-link`).
+# --frozen: never re-resolve, so a checkout without `vendor/ar2p` (CI) still runs.
+AR2P_GROUP := $(if $(wildcard vendor/ar2p/pyproject.toml),--group ar2p,)
+UV := uv run --all-packages --frozen $(AR2P_GROUP)
 CDK := npx --yes aws-cdk@2
 
 install:
-	uv sync --all-packages --frozen
+	uv sync --all-packages --frozen $(AR2P_GROUP)
 	lefthook install
 
 lint:
@@ -36,3 +39,9 @@ up:
 
 down:
 	docker compose down
+
+# Link a local `ar2p` checkout that has the Pey client + webhooks (ADR 007). AR2P=/path/to/ar2p/repo
+ar2p-link:
+	@test -f "$(AR2P)/packages/py/ar2p/pyproject.toml" || (echo "set AR2P=/path/to/ar2p checkout" && exit 1)
+	mkdir -p vendor && ln -sfn "$(AR2P)/packages/py/ar2p" vendor/ar2p
+	uv sync --all-packages --frozen --group ar2p

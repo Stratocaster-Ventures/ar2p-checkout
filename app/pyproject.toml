@@ -10,6 +10,7 @@ dependencies = [
   "httpx>=0.27",
   "pydantic>=2.9",
   "shopifyapp>=1.1,<2",
+  "standardwebhooks>=1.0",  # used through ar2p.webhooks; listed so the Lambda bundle locks it (ADR 007)
 ]
 
 [tool.uv]
