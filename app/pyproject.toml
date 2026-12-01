@@ -5,6 +5,7 @@ description = "AR2P Checkout: CoDi request-to-pay for Shopify stores"
 license = "LicenseRef-Proprietary"
 requires-python = ">=3.12"
 dependencies = [
+  "boto3>=1.35",
   "httpx>=0.27",
   "pydantic>=2.9",
 ]

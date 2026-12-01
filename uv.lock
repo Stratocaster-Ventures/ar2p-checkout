@@ -36,12 +36,14 @@ name = "ar2p-checkout"
 version = "0.1.0"
 source = { virtual = "app" }
 dependencies = [
+    { name = "boto3" },
     { name = "httpx" },
     { name = "pydantic" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "boto3", specifier = ">=1.35" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "pydantic", specifier = ">=2.9" },
 ]
