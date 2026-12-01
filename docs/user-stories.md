@@ -1,0 +1,116 @@
+# User stories
+
+IDs are stable: never renumber, mark a dropped story "Withdrawn". Reference them in PRs and feature docs. Grouped by
+tens: US-0x merchant, US-1x shopper, US-2x and US-3x operator. Status follows the feature doc.
+
+Spanish strings are the exact user-facing copy ([thank-you-extension.md](features/thank-you-extension.md),
+[merchant-onboarding.md](features/merchant-onboarding.md)).
+
+## Merchant
+
+**US-01 Install the app** · [merchant-onboarding](features/merchant-onboarding.md) · planned
+As a merchant, I install AR2P Checkout from a custom install link so I can accept CoDi without a payments partner.
+- Given an install link generated for my store, when I install and open the app, then the admin loads inside Shopify
+  and my shop is registered as `ACTIVE` with an expiring offline token.
+- Given I uninstall, then my tokens are deleted and the app ignores later webhooks for my shop.
+
+**US-02 Connect my own Pey key** · [merchant-onboarding](features/merchant-onboarding.md) · planned
+As a merchant, I paste my own Pey API key so payments go straight to my account.
+- Given a valid key, when I save it, then it's validated with `GET /transaction/api-key` (no money moves), stored
+  encrypted, and only its last 4 characters are shown.
+- Given an invalid key, then it isn't saved and I see why.
+- The app never charges for an account other than the key holder's (no `bankAccountId`).
+
+**US-03 Connect the Pey webhook** · [merchant-onboarding](features/merchant-onboarding.md) · planned
+As a merchant, I set my Pey webhook so the app learns about payments instantly.
+- Given the *Webhook* step, then I see my URL `https://{APP_HOST}/pey/webhooks/{shopKey}` with a copy button and the
+  portal steps, and I can paste the webhook secret, which is stored encrypted.
+
+**US-04 Set up the payment method and Thank-you block** · [merchant-onboarding](features/merchant-onboarding.md) · planned
+As a merchant, I add "Pagar con CoDi (pey)" to my checkout.
+- Given the *Método de pago manual* step, then I see the exact name, details and instructions to paste in Settings →
+  Payments, and a link to add the Thank-you block in the checkout editor.
+- Given my first order with that method, then the step is confirmed automatically.
+
+**US-05 Prove it works with $0.01** · [merchant-onboarding](features/merchant-onboarding.md) · planned
+As a merchant, I run a $0.01 self-test before real sales.
+- Given my own phone, when I start *Prueba de $0.01*, then a $0.01 CoDi request reaches my phone through my own key,
+  and after I approve it I see ✓ and the seconds it took.
+- Given my key doesn't have CoDi enabled, then the test fails with a clear message before any buyer is affected.
+- Given the self-test hasn't passed, then real amounts aren't charged for my shop.
+
+**US-06 See and reconcile my CoDi charges** · [merchant-onboarding](features/merchant-onboarding.md) · planned
+As a merchant, I see every CoDi charge and act on the ones that need me.
+- Given the *Cobros* page, then each charge shows date, order, amount, state, phone ••••XX78, CoDi folio and seconds
+  to pay, filterable by Pendientes, Pagados, Requieren atención.
+- Given a pending charge, when I press Reenviar or Verificar estado, then a new request is sent (subject to the
+  cooldown) or the status is polled.
+- Given a charge in *Requieren atención*, then I see how to return the payment from my bank app and record the
+  refund in Shopify, and recording it marks the charge `REFUNDED_MANUAL`.
+
+## Shopper
+
+**US-10 Pay with CoDi at checkout** · [codi-checkout-payment](features/codi-checkout-payment.md) · planned
+As a shopper, I choose "Pagar con CoDi (pey)" and get a payment request on my phone.
+- Given an MXN order with that method and a valid 10-digit phone, when I place it, then a CoDi request from the store
+  for the exact total reaches my bank app, and the Thank-you page shows **Revisa tu celular** with a countdown.
+
+**US-11 My order turns paid by itself** · [codi-checkout-payment](features/codi-checkout-payment.md) · planned
+As a shopper, once I approve in my bank app, the store knows I paid.
+- Given I approve the request, when Pey confirms it, then the order is marked Paid in Shopify and the Thank-you page
+  shows **Pagado ✓** with the folio.
+- Given the confirmation webhook is lost, then the poll still marks it paid.
+- The order is marked paid exactly once, however many confirmations arrive.
+
+**US-12 Enter my phone if the order has none** · [thank-you-extension](features/thank-you-extension.md) · planned
+As a shopper without a valid phone on the order, I enter it on the Thank-you page.
+- Given **Paga con CoDi** with "Celular registrado en CoDi (10 dígitos)", when I press **Enviar solicitud**, then the
+  request goes to that phone.
+- Nobody else can trigger requests for my order: the backend checks the shop, order age (< 60 min), gateway, unpaid
+  state and ≤ 3 sends.
+
+**US-13 Resend when the request expires** · [codi-checkout-payment](features/codi-checkout-payment.md) · planned
+As a shopper who missed the request, I can ask for a new one.
+- Given no approval by the deadline, then the block shows **La solicitud venció** · "No se realizó ningún cargo." and
+  **Reenviar solicitud**.
+- Given a request still pending for ≥ 60 s, then "¿No te llegó? Reenviar" appears; before 60 s it doesn't.
+- If the store couldn't confirm a request was sent (timeout), it never re-sends on its own.
+
+**US-14 Pay by QR on desktop (P1)** · [thank-you-extension](features/thank-you-extension.md) · planned
+As a shopper on a computer, I scan a CoDi QR with my bank app.
+- Given I'm on desktop and choose "Pagar con QR", then a QR for the exact amount appears, and paying it marks the
+  order paid like a push.
+
+**US-15 Never charged twice** · [charge-state-machine](features/charge-state-machine.md) · in PR #3
+As a shopper, I'm not asked to pay twice and a double payment is caught.
+- Given at most one active request per order, then I never get two live requests for one order.
+- Given I somehow pay twice, or pay a different amount, then the order isn't marked paid again and the merchant sees
+  it in *Requieren atención*.
+
+## Operator
+
+**US-20 Only genuine Shopify webhooks, each processed once** · [shopify-webhooks](features/shopify-webhooks.md) · in PR #1
+As the operator, I need forged deliveries rejected and real ones processed exactly once.
+- Given a delivery with a missing, wrong or tampered HMAC, then the response is 401 and nothing is stored or queued.
+- Given the same `X-Shopify-Webhook-Id` twice, then one job is queued.
+- Given queuing fails or the Lambda dies mid-delivery, then Shopify's retry is processed, not swallowed.
+
+**US-21 Honor GDPR requests** · [gdpr-webhooks](features/gdpr-webhooks.md) · intake in PR #1
+As the operator, I answer Shopify's compliance webhooks.
+- Given `customers/data_request`, `customers/redact` or `shop/redact`, then the app answers 200, queues only the ids
+  it needs, and the worker returns or deletes that data.
+
+**US-30 Know when a charge needs a human** · [data-infra](features/data-infra.md) · alarm in PR #4
+As the operator, I'm alerted when money moved but the order can't settle automatically.
+- Given any charge enters `NEEDS_ATTENTION`, then `ChargeNeedsAttention` fires within 5 minutes and notifies the
+  alerts topic.
+- Given a charge stays `PAID` without settling for more than 2 minutes, then an alarm fires (planned).
+
+**US-31 Know when work is lost** · [data-infra](features/data-infra.md) · in PR #1, #4
+As the operator, I'm alerted when queued work fails.
+- Given a message lands in the jobs DLQ, then `JobsDlqNotEmpty` notifies the alerts topic.
+- Given a push's expiry timer is lost, then the 5-minute sweeper still checks it.
+
+**US-32 Cap the AWS bill** · [data-infra](features/data-infra.md) · in PR #4
+As the operator, I'm warned before the account costs more than $20 a month.
+- Given prod spend reaches 80% actual or 100% forecast of $20, then the alerts topic is notified.
