@@ -19,6 +19,7 @@ from aws_cdk import aws_sns as sns
 from aws_cdk import aws_sqs as sqs
 from constructs import Construct
 
+from ar2p_checkout_infra.app_home import AppHome
 from ar2p_checkout_infra.lambda_code import app_code
 from ar2p_checkout_infra.ucp_api import add_ucp_api
 
@@ -268,6 +269,7 @@ class CheckoutAppStack(cdk.Stack):
                 "EVENTS_TABLE_NAME": events.table_name,
                 "JOBS_QUEUE_URL": jobs.queue_url,
                 "SHOPIFY_CLIENT_SECRET_NAME": client_secret.secret_name,
+                "SHOPS_TABLE_NAME": self.shops.table_name,
                 "POWERTOOLS_SERVICE_NAME": "shopify-webhooks",
                 "STAGE": stage,
             },
@@ -276,6 +278,7 @@ class CheckoutAppStack(cdk.Stack):
         events.grant(webhooks_fn, "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem")
         jobs.grant_send_messages(webhooks_fn)
         client_secret.grant_read(webhooks_fn)
+        self.shops.grant(webhooks_fn, "dynamodb:UpdateItem")  # app/uninstalled: REMOVE only, so no KMS
 
         api = apigw.HttpApi(self, "HttpApi", create_default_stage=False)
         apigw.HttpStage(
@@ -293,10 +296,33 @@ class CheckoutAppStack(cdk.Stack):
         )
         cdk.CfnOutput(self, "ShopifyWebhooksUrl", value=f"{api.api_endpoint}/shopify/webhooks")
 
-        worker_env = self._checkout_payment(
-            stage=stage, api=api, jobs=jobs, events=events, alert_action=alert_action, log_group=_log_group
+        AppHome(
+            self,
+            "AppHome",
+            stage=stage,
+            api=api,
+            shops=self.shops,
+            secrets_key=self.secrets_key,
+            client_secret=client_secret,
         )
-        add_ucp_api(self, api=api, worker_env=worker_env, alert_action=alert_action, log_group=_log_group)
+
+        worker_env = self._checkout_payment(
+            stage=stage,
+            api=api,
+            jobs=jobs,
+            events=events,
+            alert_action=alert_action,
+            log_group=_log_group,
+            client_secret=client_secret,
+        )
+        add_ucp_api(
+            self,
+            api=api,
+            worker_env=worker_env,
+            alert_action=alert_action,
+            log_group=_log_group,
+            client_secret=client_secret,
+        )
 
     def _checkout_payment(
         self,
@@ -307,6 +333,7 @@ class CheckoutAppStack(cdk.Stack):
         events: dynamodb.TableV2,
         alert_action: cw_actions.SnsAction,
         log_group: Any,
+        client_secret: secretsmanager.ISecret,
     ) -> dict[str, str]:
         """Worker (SQS consumer) and Pey webhook endpoint: the CoDi checkout path (codi-checkout-payment).
 
@@ -315,6 +342,11 @@ class CheckoutAppStack(cdk.Stack):
         worker_env = {
             "CHARGES_TABLE": self.charges.table_name,
             "SHOPS_TABLE": self.shops.table_name,
+            # shop_tokens.access_token(): refreshes the 1-hour Admin token (#6) and stores the rotation.
+            "SHOPS_TABLE_NAME": self.shops.table_name,
+            "SECRETS_KEY_ID": self.secrets_key.key_arn,
+            "SHOPIFY_CLIENT_SECRET_NAME": client_secret.secret_name,
+            "SHOPIFY_CLIENT_ID": self.node.try_get_context("shopifyClientId") or "",
             "STAGE": stage,
             "SCHEDULE_GROUP": self.schedule_group.schedule_group_name,
             "SCHEDULER_ROLE_ARN": self.scheduler_role.role_arn,
@@ -353,7 +385,8 @@ class CheckoutAppStack(cdk.Stack):
             "dynamodb:UpdateItem",
             "dynamodb:Query",
         )
-        self.shops.grant(worker_fn, "dynamodb:GetItem", "dynamodb:UpdateItem")  # numRefSeq
+        self.shops.grant(worker_fn, "dynamodb:GetItem", "dynamodb:UpdateItem")  # numRefSeq, token refresh
+        client_secret.grant_read(worker_fn)  # the refresh grant is signed with the app's client secret
 
         pey_fn = lambda_.Function(
             self,
@@ -385,16 +418,27 @@ class CheckoutAppStack(cdk.Stack):
             integration=integrations.HttpLambdaIntegration("PeyWebhooksIntegration", pey_fn),
         )
 
-        # Decrypt only, only the attributes each function needs, only through DynamoDB-stored ciphertexts
-        # bound to a shop by encryption context (shops.py). The key policy must name the role (data-infra).
-        for fn, attrs in ((worker_fn, ["peyApiKey", "accessToken"]), (pey_fn, ["peyWebhookSecret"])):
+        # Only the attributes each function needs, only on ciphertexts bound to a shop by encryption context
+        # {shop, attr} (shops.py, shop_tokens.py). The key policy must name the role (data-infra). The worker
+        # also encrypts: refreshing the 1-hour Admin token rotates both tokens (shop_tokens.access_token).
+        grants = (
+            (worker_fn, "kms:Decrypt", ["peyApiKey", "accessToken", "refreshToken"]),
+            (worker_fn, "kms:Encrypt", ["accessToken", "refreshToken"]),
+            (pey_fn, "kms:Decrypt", ["peyWebhookSecret"]),
+        )
+        for fn, action, attrs in grants:
             self.secrets_key.add_to_resource_policy(
                 iam.PolicyStatement(
                     principals=[fn.role],  # type: ignore[list-item]
-                    actions=["kms:Decrypt"],
+                    actions=[action],
                     resources=["*"],  # in a key policy, "*" means this key
                     conditions={
                         "ForAllValues:StringEquals": {"kms:EncryptionContextKeys": ["shop", "attr"]},
+                        # ForAllValues passes on an empty context; both keys must be present.
+                        "Null": {
+                            "kms:EncryptionContext:shop": "false",
+                            "kms:EncryptionContext:attr": "false",
+                        },
                         "StringEquals": {"kms:EncryptionContext:attr": attrs},
                     },
                 )

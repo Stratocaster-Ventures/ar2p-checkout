@@ -2,8 +2,9 @@
 
 The Lambda sends the CoDi push itself during `complete`, so it gets the worker's Pey and scheduler settings
 and the same least-privilege grants: Charges (charge FSM), Shops (lookup by key, numRefSeq), Checkouts
-(sessions), the schedule writer (expiry timers), and KMS decrypt of `peyApiKey` and `accessToken` only,
-via the key policy.
+(sessions), the schedule writer (expiry timers), and, via the key policy, KMS decrypt of `peyApiKey` and the
+Shopify tokens plus encrypt of the tokens: its Admin token comes from `shop_tokens.access_token()`, which
+refreshes the 1-hour token and stores the rotation (PR #6).
 The platform allowlist (profile URL, issuer, public JWKS) comes from CDK context: public data, not secrets.
 """
 
@@ -19,6 +20,7 @@ from aws_cdk import aws_cloudwatch as cloudwatch
 from aws_cdk import aws_cloudwatch_actions as cw_actions
 from aws_cdk import aws_iam as iam
 from aws_cdk import aws_lambda as lambda_
+from aws_cdk import aws_secretsmanager as secretsmanager
 
 from ar2p_checkout_infra.lambda_code import app_code
 
@@ -43,6 +45,7 @@ def add_ucp_api(
     worker_env: dict[str, str],
     alert_action: cw_actions.SnsAction,
     log_group: Callable[[str], Any],
+    client_secret: secretsmanager.ISecret,
 ) -> lambda_.Function:
     ctx = stack.node.try_get_context
     fn = lambda_.Function(
@@ -70,17 +73,24 @@ def add_ucp_api(
     stack.shops.grant(fn, "dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:Query")  # byShopKey, numRefSeq
     stack.checkouts.grant(fn, "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem")
     fn.role.add_managed_policy(stack.schedule_writer)  # type: ignore[union-attr]
-    stack.secrets_key.add_to_resource_policy(
-        iam.PolicyStatement(
-            principals=[fn.role],  # type: ignore[list-item]
-            actions=["kms:Decrypt"],
-            resources=["*"],  # in a key policy, "*" means this key
-            conditions={
-                "ForAllValues:StringEquals": {"kms:EncryptionContextKeys": ["shop", "attr"]},
-                "StringEquals": {"kms:EncryptionContext:attr": ["peyApiKey", "accessToken"]},
-            },
+    client_secret.grant_read(fn)  # the token refresh grant is signed with the app's client secret
+    for action, attrs in (
+        ("kms:Decrypt", ["peyApiKey", "accessToken", "refreshToken"]),
+        ("kms:Encrypt", ["accessToken", "refreshToken"]),
+    ):
+        stack.secrets_key.add_to_resource_policy(
+            iam.PolicyStatement(
+                principals=[fn.role],  # type: ignore[list-item]
+                actions=[action],
+                resources=["*"],  # in a key policy, "*" means this key
+                conditions={
+                    "ForAllValues:StringEquals": {"kms:EncryptionContextKeys": ["shop", "attr"]},
+                    # ForAllValues passes on an empty context; both keys must be present.
+                    "Null": {"kms:EncryptionContext:shop": "false", "kms:EncryptionContext:attr": "false"},
+                    "StringEquals": {"kms:EncryptionContext:attr": attrs},
+                },
+            )
         )
-    )
     integration = integrations.HttpLambdaIntegration("UcpApiIntegration", fn)
     for path, method in ROUTES:
         api.add_routes(path=path, methods=[method], integration=integration)

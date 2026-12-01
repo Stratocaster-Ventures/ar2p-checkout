@@ -8,7 +8,7 @@ paths:
 
 # Testing
 
-Full technique: `.claude/skills/writing-valuable-tests/SKILL.md`. Layers and scenarios: `docs/TESTING.md`.
+Full technique: `.claude/skills/writing-valuable-tests/SKILL.md`. Layers and scenarios: `docs/reference/testing.md`.
 
 - Layers: **unit** (pure logic), **contract** (requests/responses validated against `spec/pey-openapi.json`),
   **simulated end-to-end** (Pey simulator / Prism, DynamoDB Local or moto), **live $0.01** (manual, Jose present,
@@ -22,4 +22,4 @@ Full technique: `.claude/skills/writing-valuable-tests/SKILL.md`. Layers and sce
   test. Never copy a value from anywhere real.
 - Coverage targets: ≥ 90% on `ar2p.pey`, `ar2p.mandate` and the charge FSM; ≥ 70% overall.
 - A failing test is fixed or deleted with a reason, never `skip`ped silently. `xfail` needs a `reason=` and an
-  `OPEN_QUESTIONS.md` entry.
+  `docs/open-questions.md` entry.

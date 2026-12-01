@@ -18,7 +18,7 @@ handed back to the asker.
 
 Every question the review raises, **you answer by looking**. Hand back a question only when the answer needs
 something outside the repo (a product decision, a Pey behavior not in `pey-openapi.json`, Jose's intent). Those go
-to `docs/OPEN_QUESTIONS.md`.
+to `docs/open-questions.md`.
 
 | You're about to write… | Instead |
 |---|---|
@@ -58,7 +58,7 @@ Work through the dimensions in order. Investigate first, then state a finding wi
    | **Mandate bypass** | Phone and amount come from the stored mandate, **never** from tool input or the request body. Per-purchase, per-period and allowlist checks run server-side before any Pey call. Spend reservation is atomic under concurrency. |
    | **Live call reachable from tests/CI** | No path from tests or CI to `https://api.pey.mx`. `PEY_BASE_URL` defaults to the mock/simulator outside the live-test script. `PEY_MAX_LIVE_AMOUNT` and `CODI_TEST_PHONE` guards present and tested. |
    | **Money as float** | `Decimal` in Python, integer centavos at boundaries, 2-decimal number only at the Pey edge. No `float(` on an amount. |
-   | **Invented API** | Every Pey field exists in `spec/pey-openapi.json`; every Shopify field exists at the pinned version. Otherwise it's in `OPEN_QUESTIONS.md`. |
+   | **Invented API** | Every Pey field exists in `spec/pey-openapi.json`; every Shopify field exists at the pinned version. Otherwise it's in `docs/open-questions.md`. |
 
 5. **Security, secrets & PII.** No key, `Authorization` header, `whsec_…`, Shopify token, CLABE or full phone in
    logs, errors, fixtures, docs or commits. Phones masked `55******78`. IAM least privilege: no `*` actions or
@@ -70,8 +70,10 @@ Work through the dimensions in order. Investigate first, then state a finding wi
 
 7. **Documentation & completeness.** Find the `docs/*.md` that describe the changed surface (`grep` the endpoint,
    table, event or field name across `docs/`), not just the directory you edited. Then check the owed-artifacts
-   table in `docs/conventions/definition-of-done.md` (OPEN_QUESTIONS, `cdk diff`, runbook, alarms) and report what is
-   owed but absent.
+   table in `docs/conventions/definition-of-done.md` (open questions, `cdk diff`, runbook, alarms) and report what is
+   owed but absent. **Docs updated per `.claude/rules/docs.md`:** the feature doc's behavior, edge cases, tests and
+   Status row; the user stories (`US-NN`) it changes; an ADR for any decision with alternatives; `architecture.md`
+   for routes, states, tables or alarms; `reference/shopify.md` for Shopify fields. Each missing one is a finding.
 
 8. **Production-readiness checklist** (for a release cut or the pre-freeze review; per-PR only the rows the diff
    touches). Mark each covered / gap / n.a.:
@@ -97,7 +99,7 @@ Work through the dimensions in order. Investigate first, then state a finding wi
    silently skipped; a clean dimension is a finding too.
 3. **What you verified:** one or two lines of the concrete facts you checked.
 4. **Recommendation:** what to do before merge vs. what to defer, and where deferred work is written down
-   (`OPEN_QUESTIONS.md`, a follow-up issue, `docs/drafts/JOSE_TODO.md`).
+   (`docs/open-questions.md`, a follow-up issue, or the PR's "Needs Jose" section).
 
 ## Red Flags — STOP
 

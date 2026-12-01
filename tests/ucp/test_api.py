@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from ar2p_checkout import shop_tokens
 from ar2p_checkout.ucp import api
 from ar2p_checkout.ucp.catalog import shopify_query
 from tests.ucp.conftest import PLATFORM_PROFILE, SHOP_KEY, UCP, World, assert_valid, checkout_body, shop_item
@@ -139,3 +140,23 @@ def test_shopify_refusing_the_draft_is_a_business_error_not_an_outage(world: Wor
     world.shopify._errors_for = lambda inp: [{"field": ["lineItems"], "message": "Not enough inventory"}]  # type: ignore[method-assign]
     status, body = call(world, api.UPDATE, checkout_body((world.mug, 2)), cid=co["id"])
     assert status == 200 and body["messages"][0]["code"] == "item_unavailable"
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "code"),
+    [
+        (shop_tokens.ShopNotActiveError("uninstalled or invalid_grant"), 404, "not_found"),
+        (shop_tokens.RefreshFailedError("server_error"), 503, "upstream_unavailable"),
+    ],
+)
+def test_admin_token_failures_map_to_clean_errors(
+    world: World, error: Exception, status: int, code: str
+) -> None:
+    """The Admin token comes from shop_tokens.access_token(): a dead one is 404, a failed refresh 503."""
+
+    def no_token(shop: Any) -> Any:
+        raise error
+
+    world.ctx.deps.admin_for = no_token
+    got_status, body = call(world, api.CREATE, checkout_body((world.mug, 1)))
+    assert (got_status, body["code"]) == (status, code)

@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+import boto3
+import httpx
 import pytest
+import respx
 
 from ar2p.pey import PeyGuardError, PeyOutcomeUnknown
-from ar2p_checkout import worker
+from ar2p_checkout import shop_tokens, worker
 from ar2p_checkout.charges import State
 from ar2p_checkout.shops import shop_from_item
 from tests.payment.conftest import METHOD, SHOP, World, plain_decrypt, shop_item
@@ -127,3 +131,154 @@ def test_sweep_failures_are_counted_not_retried(
     assert worker.handler({"Records": [_record({"type": "SWEEP"})]}, CTX) == {"batchItemFailures": []}
     emf = [json.loads(line) for line in capsys.readouterr().out.splitlines() if '"_aws"' in line]
     assert emf[-1]["SweepFailures"] == [1.0]
+
+
+TOKEN_URL = f"https://{SHOP}/admin/oauth/access_token"
+
+
+@respx.mock
+def test_job_after_token_expiry_refreshes_and_settles(
+    handler_world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stored Admin token expired: the worker refreshes it, stores the rotation and carries on."""
+    w = handler_world
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    monkeypatch.setenv("SHOPS_TABLE_NAME", w.repo._shops.name)
+    monkeypatch.setenv("SHOPIFY_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("SHOPIFY_CLIENT_SECRET_NAME", "test-shopify-client-secret")
+    boto3.client("secretsmanager").create_secret(Name="test-shopify-client-secret", SecretString="s" * 32)
+    monkeypatch.setenv("SECRETS_KEY_ID", boto3.client("kms").create_key()["KeyMetadata"]["Arn"])
+    # Uncached clients inside this test's moto mock; the app client is cleared again at the end.
+    monkeypatch.setattr(shop_tokens, "_ddb", lambda: boto3.client("dynamodb"))
+    monkeypatch.setattr(shop_tokens, "_kms", lambda: boto3.client("kms"))
+    shop_tokens.shopify_app.cache_clear()
+
+    past = (datetime.now(UTC) - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    later = (datetime.now(UTC) + timedelta(days=80)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    w.repo._shops.update_item(
+        Key={"shop": SHOP},
+        UpdateExpression="SET accessToken = :at, refreshToken = :rt, tokenExpiresAt = :exp, "
+        "refreshTokenExpiresAt = :rexp",
+        ExpressionAttributeValues={
+            ":at": shop_tokens.encrypt(SHOP, "accessToken", "shpat_expired"),
+            ":rt": shop_tokens.encrypt(SHOP, "refreshToken", "shprt_old"),
+            ":exp": past,
+            ":rexp": later,
+        },
+    )
+    refresh = respx.post(TOKEN_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "access_token": "shpat_new",
+                "scope": "read_orders,write_orders",
+                "expires_in": 3600,
+                "refresh_token": "shprt_new",
+                "refresh_token_expires_in": 7776000,
+            },
+        )
+    )
+    used: list[str] = []
+
+    def admin_for(shop: Any) -> Any:
+        used.append(worker.shopify_token(shop).get_secret_value())
+        return w.admin
+
+    w.deps.admin_for = admin_for
+
+    assert worker.handler({"Records": [_record(_order_job())]}, CTX) == {"batchItemFailures": []}
+    assert w.charge().state is State.REQUESTED
+    paid = {"type": "PEY_PAID", "shop": SHOP, "transactionId": "txn-1", "amountCentavos": 64900}
+    assert worker.handler({"Records": [_record(paid | {"chargeId": w.charge().charge_id})]}, CTX) == {
+        "batchItemFailures": []
+    }
+
+    assert w.charge().state is State.SETTLED and w.admin.mark_calls == 1
+    assert used == ["shpat_new", "shpat_new"]  # refreshed once, then the stored rotation is reused
+    assert refresh.call_count == 1
+    assert json.loads(refresh.calls[0].request.content)["refresh_token"] == "shprt_old"
+    row = boto3.client("dynamodb").get_item(TableName=w.repo._shops.name, Key={"shop": {"S": SHOP}})["Item"]
+    assert shop_tokens.decrypt(SHOP, "refreshToken", row["refreshToken"]["B"]) == "shprt_new"
+    shop_tokens.shopify_app.cache_clear()
+
+
+def _uninstall(w: World) -> None:
+    w.repo._shops.update_item(
+        Key={"shop": SHOP},
+        UpdateExpression="SET #s = :u REMOVE accessToken, refreshToken, peyApiKey, peyWebhookSecret",
+        ExpressionAttributeNames={"#s": "status"},
+        ExpressionAttributeValues={":u": "UNINSTALLED"},
+    )  # what shop_tokens.mark_uninstalled leaves behind
+
+
+def test_shop_uninstalled_mid_flight_ends_quietly(handler_world: World) -> None:
+    """A REQUESTED and a PAID charge whose shop uninstalls: no Pey/Admin call, no retry, no sweep loop."""
+    w = handler_world
+    worker.handler({"Records": [_record(_order_job())]}, CTX)
+    requested = w.charge()
+    assert requested.state is State.REQUESTED
+    _uninstall(w)
+    w.deps.pey_for = lambda shop: pytest.fail("no Pey call without a key")  # type: ignore[assignment]
+    w.deps.admin_for = lambda shop: pytest.fail("no Admin call without a token")  # type: ignore[assignment]
+
+    w.clock.advance(seconds=391)
+    job = {"type": "EXPIRY_CHECK", "chargeId": requested.charge_id}
+    assert worker.handler({"Records": [_record(job), _record({"type": "SWEEP"}, "s")]}, CTX) == {
+        "batchItemFailures": []
+    }
+    expired = w.charge()
+    assert expired.state is State.EXPIRED and expired.error == "shop_uninstalled"
+    assert [c.charge_id for c in w.attention] == [expired.charge_id]  # a human checks Pey
+    assert w.repo.due(State.REQUESTED, w.clock() + timedelta(days=1)) == []  # the sweeper won't see it again
+    # A paid charge still waiting to settle when the shop goes: a human, once.
+    paid = w.repo.record_payment(expired.charge_id, 64900, w.clock()).charge
+    assert paid.state is State.PAID
+    w.clock.advance(minutes=3)
+    for _ in range(2):  # two sweeps: the first hands it to a human, the second finds nothing
+        out = worker.handler({"Records": [_record({"type": "SWEEP"})]}, CTX)
+        assert out == {"batchItemFailures": []}
+    assert w.charge().state is State.NEEDS_ATTENTION
+    # Twice for this charge: once unconfirmed at expiry (the buyer may have paid), once paid but unsettleable.
+    assert [c.charge_id for c in w.attention] == [paid.charge_id, paid.charge_id]
+    assert w.admin.mark_calls == 0
+
+
+def test_uninstall_racing_a_token_read_retries_once_then_stops(handler_world: World) -> None:
+    """The row said ACTIVE, then the uninstall wiped the token before the refresh: retry, then ignore."""
+    w = handler_world
+
+    def gone(shop: Any) -> Any:
+        _uninstall(w)
+        raise shop_tokens.ShopNotActiveError(shop.shop)
+
+    w.deps.admin_for = gone
+    assert worker.handler({"Records": [_record(_order_job())]}, CTX) == {
+        "batchItemFailures": [{"itemIdentifier": "m1"}]
+    }
+    assert worker.handler({"Records": [_record(_order_job())]}, CTX) == {"batchItemFailures": []}
+    assert w.repo.head(SHOP, "1001") is None
+
+
+def test_dead_refresh_token_hands_a_paid_charge_to_a_human(handler_world: World) -> None:
+    """invalid_grant: no retry helps until the merchant reopens the app (no DLQ loop); a 5xx is retried."""
+    w = handler_world
+    worker.handler({"Records": [_record(_order_job())]}, CTX)
+    cid = w.charge().charge_id
+    paid = {"type": "PEY_PAID", "shop": SHOP, "transactionId": "txn-1", "amountCentavos": 64900}
+    paid["chargeId"] = cid
+
+    def flaky(shop: Any) -> Any:
+        raise shop_tokens.RefreshFailedError("server_error")
+
+    w.deps.admin_for = flaky
+    retried = {"batchItemFailures": [{"itemIdentifier": "m1"}]}
+    assert worker.handler({"Records": [_record(paid)]}, CTX) == retried
+    assert w.charge().state is State.PAID  # still ours to settle on the retry
+
+    def dead(shop: Any) -> Any:
+        raise shop_tokens.ShopNotActiveError("invalid_grant")
+
+    w.deps.admin_for = dead
+    assert worker.handler({"Records": [_record(paid)]}, CTX) == {"batchItemFailures": []}
+    assert w.charge().state is State.NEEDS_ATTENTION and w.admin.mark_calls == 0
+    assert [c.charge_id for c in w.attention] == [cid]

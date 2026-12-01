@@ -27,12 +27,16 @@ and real data can cause it. A finding is scored if it is:
   `https://api.pey.mx`; a missing or bypassable `PEY_MAX_LIVE_AMOUNT` / `CODI_TEST_PHONE` guard.
 - **Money as float:** `float` anywhere in an amount's path; rounding other than `ROUND_HALF_UP` to centavos;
   conversion to the Pey number anywhere but the client edge.
-- **Invented API fields:** a Pey request/response field not in `spec/pey-openapi.json` (or the webhook docs in
-  `PEY_API.md`); a Shopify field not in the pinned version; a UCP field not in the pinned spec.
+- **Invented API fields:** a Pey request/response field not in `spec/pey-openapi.json` (or `ar2p`'s
+  `docs/reference/pey-api.md`); a Shopify field not in the pinned version; a UCP field not in the pinned spec.
 - **IAM wildcards:** `*` actions or resources on DynamoDB, Secrets Manager, KMS or SQS; a Lambda granted more than it
   uses.
 - **Data loss:** a CDK change that replaces a table, drops `RETAIN`/PITR on prod, or writes items other readers can't
   parse; a queue without a DLQ.
+- **Behavior change without its docs:** the PR changes what a feature does, a state, route, table, alarm, Shopify
+  field or user-facing copy, and doesn't update the matching feature doc (`docs/features/`, including its Status
+  row), the affected user story (`docs/user-stories.md`), or add an ADR for a decision it made
+  (`.claude/rules/docs.md`). Name the doc and the stale line.
 - **Behavioral bug:** wrong state transition, a race, a stuck charge (no expiry/poll path), a silent failure the
   buyer or merchant sees (no feedback, a status that never resolves).
 
@@ -50,8 +54,8 @@ or drop the finding.
 
 At most **five** per review. If you have more, keep the most useful in this order and say how many you left out:
 
-1. Docs (`docs/*.md`, README, runbook) or code comments this PR made stale or wrong; a new unknown not in
-   `OPEN_QUESTIONS.md`
+1. Code comments, README or runbook this PR made stale (missing feature-doc updates are scored, above); a new
+   unknown not in `docs/open-questions.md`
 2. New logic with no test, where you can name the concrete case (duplicate webhook, boundary, timeout) it would catch
 3. A severe bug (money, secrets, data loss) in code this PR touches but didn't introduce. Label it pre-existing; it
    never counts toward the score
@@ -65,7 +69,8 @@ At most **five** per review. If you have more, keep the most useful in this orde
 - Test-only code that intentionally breaks a production rule (e.g. a test that asserts a float is rejected), and
   lines with an explicit `noqa` / `type: ignore` with a reason
 - Missing docstrings or types on code the PR didn't change
-- Missing tests on docs-only or config-only PRs
+- Missing tests on docs-only or config-only PRs (a docs-only PR is still checked for broken links and fields that
+  don't exist in the pinned versions)
 - Anything pre-existing, except a severe bug noted as above
 - Competitor comparisons or product suggestions
 - Anything below 80% confidence after checking the code

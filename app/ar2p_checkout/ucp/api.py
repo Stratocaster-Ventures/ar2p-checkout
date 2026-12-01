@@ -30,6 +30,7 @@ from aws_lambda_powertools import Logger
 from botocore.config import Config
 
 from ar2p_checkout import payment, worker
+from ar2p_checkout.shop_tokens import RefreshFailedError, ShopNotActiveError
 from ar2p_checkout.shopify_admin import ShopifyError
 from ar2p_checkout.shops import Shop, ShopNotFound
 from ar2p_checkout.ucp import catalog, checkouts
@@ -245,6 +246,13 @@ def route(
     except ShopifyError as e:
         # Message carries GraphQL error texts and the status only, never the token (shopify_admin.py).
         logger.error("Shopify Admin call failed", extra={"event": "ucp.shopify_failed", "reason": str(e)})
+        return _error(503, "upstream_unavailable", "La tienda no responde; intenta de nuevo en un minuto.")
+    except ShopNotActiveError:
+        # Uninstalled mid-request, or a dead refresh token: no sales until the merchant reopens the app.
+        logger.warning("Shop has no usable Admin token", extra={"event": "ucp.shop_inactive"})
+        return _error(404, "not_found", "Tienda no encontrada.")
+    except RefreshFailedError:
+        logger.error("Admin token refresh failed", extra={"event": "ucp.token_refresh_failed"})
         return _error(503, "upstream_unavailable", "La tienda no responde; intenta de nuevo en un minuto.")
 
 
