@@ -22,6 +22,8 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from shopify_app.verify.webhook import verify_webhook_req
 
+from ar2p_checkout import shop_tokens
+
 logger = Logger(service="shopify-webhooks")
 
 TOPICS = frozenset(
@@ -106,6 +108,29 @@ def _raw_body(event: dict[str, Any]) -> str | None:
         return None
 
 
+def _triggered_at(headers: dict[str, str]) -> datetime:
+    """When Shopify says the event happened; now if the header is missing or unparseable."""
+    try:
+        at = datetime.fromisoformat(headers.get("x-shopify-triggered-at", ""))
+    except ValueError:
+        return datetime.now(UTC)
+    return at if at.tzinfo else at.replace(tzinfo=UTC)
+
+
+def _release(table: str, key: dict[str, Any]) -> None:
+    """Drop our PENDING claim so a retry needn't wait out the lease. If this fails, the lease expires."""
+    try:
+        _dynamodb().delete_item(
+            TableName=table,
+            Key=key,
+            ConditionExpression="#s = :pending",
+            ExpressionAttributeNames={"#s": "state"},
+            ExpressionAttributeValues={":pending": {"S": "PENDING"}},
+        )
+    except (ClientError, BotoCoreError):
+        logger.exception("Lease release failed", extra={"event": "webhook.release_failed"})
+
+
 @logger.inject_lambda_context(clear_state=True)
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
@@ -187,21 +212,23 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         "triggeredAt": headers.get("x-shopify-triggered-at"),
         "payload": payload,
     }
+    if topic == "app/uninstalled":
+        # Here, not in the worker: one conditional write, and the tokens must go even if the queue backs up.
+        try:
+            applied = shop_tokens.mark_uninstalled(shop, _triggered_at(headers))
+        except (ClientError, BotoCoreError):
+            logger.exception(
+                "Uninstall failed; asking Shopify to retry", extra={"event": "shop.uninstall_failed"}
+            )
+            _release(table, key)
+            return _response(500)
+        logger.info("Shop uninstalled", extra={"event": "shop.uninstalled", "applied": applied})
+
     try:
         _sqs().send_message(QueueUrl=os.environ["JOBS_QUEUE_URL"], MessageBody=json.dumps(message))
     except (ClientError, BotoCoreError):
         logger.exception("Enqueue failed; asking Shopify to retry", extra={"event": "webhook.enqueue_failed"})
-        try:
-            # Release early so the retry needn't wait out the lease; if this fails, the lease expires anyway.
-            _dynamodb().delete_item(
-                TableName=table,
-                Key=key,
-                ConditionExpression="#s = :pending",
-                ExpressionAttributeNames={"#s": "state"},
-                ExpressionAttributeValues={":pending": {"S": "PENDING"}},
-            )
-        except (ClientError, BotoCoreError):
-            logger.exception("Lease release failed", extra={"event": "webhook.release_failed"})
+        _release(table, key)
         return _response(500)
 
     try:

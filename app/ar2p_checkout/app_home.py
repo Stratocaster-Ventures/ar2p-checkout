@@ -1,0 +1,160 @@
+"""App home: the embedded admin page. Verify the ID token, hold an offline token, render the shell.
+
+API Gateway HTTP API (payload v2.0) → this Lambda. Routes:
+- `GET /auth/patch-id-token`: the bounce page `shopifyapp` redirects to when a document request has no (or a
+  stale) `id_token`; App Bridge gets a fresh one and reloads.
+- `GET /app`, `GET /app/{proxy+}`: verify, token-exchange if needed, return HTML with the CSP
+  `frame-ancestors` header `verify_app_home_req` builds for this shop and admin.shopify.com.
+
+ID token rules (shopify.dev "ID tokens", checked Dec 1, 2026): HS256 with the client secret; `exp` future,
+`nbf` past; `aud` = client id; `iss` and `dest` hostnames match. `shopifyapp` checks the signature
+(HS256 only, so `alg: none` fails), exp/nbf (10 s leeway) and aud. We add: iss/dest match, a myshopify
+`dest`, exp and nbf required, and the `shop` query parameter matching `dest`.
+"""
+
+from __future__ import annotations
+
+import html
+import os
+import re
+from functools import cache
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+import boto3
+import httpx
+from aws_lambda_powertools import Logger
+from botocore.config import Config
+from shopify_app import ShopifyApp
+from shopify_app.types import RequestInput, Res
+
+from ar2p_checkout import shop_tokens
+
+logger = Logger(service="app-home")
+
+PATCH_ID_TOKEN_PATH = "/auth/patch-id-token"  # noqa: S105 - a URL path, not a secret
+_SHOP_DOMAIN = re.compile(r"^[a-z0-9][a-z0-9-]*\.myshopify\.com$")
+_AWS_CONFIG = Config(connect_timeout=1, read_timeout=2, retries={"max_attempts": 2, "mode": "standard"})
+
+# App Bridge and Polaris web components from Shopify's CDN (shopify.dev "Versioning for web components",
+# checked Dec 1, 2026: `polaris-1.js` is the stable Polaris 1 channel; App Bridge is unversioned).
+APP_BRIDGE = "https://cdn.shopify.com/shopifycloud/app-bridge.js"
+POLARIS = "https://cdn.shopify.com/shopifycloud/polaris-1.js"
+PAGE = f"""<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="shopify-api-key" content="{{client_id}}">
+<script src="{APP_BRIDGE}"></script>
+<script src="{POLARIS}"></script>
+<title>AR2P Checkout</title>
+</head>
+<body>
+<s-page heading="AR2P Checkout">
+<s-section heading="Configura AR2P Checkout">
+<s-paragraph>Pronto podrás conectar tu llave de pey y aceptar pagos con CoDi.</s-paragraph>
+</s-section>
+</s-page>
+</body>
+</html>
+"""
+
+
+@cache
+def _app() -> ShopifyApp:
+    # shortcut: cached per container, so a rotated secret needs a redeploy; upgrade with old_client_secret.
+    secret = boto3.client("secretsmanager", config=_AWS_CONFIG).get_secret_value(
+        SecretId=os.environ["SHOPIFY_CLIENT_SECRET_NAME"]
+    )["SecretString"]
+    return ShopifyApp(client_id=os.environ["SHOPIFY_CLIENT_ID"], client_secret=str(secret))
+
+
+def _http(res: Res, extra_headers: dict[str, str] | None = None) -> dict[str, Any]:
+    return {"statusCode": res.status, "headers": {**res.headers, **(extra_headers or {})}, "body": res.body}
+
+
+def _unauthorized() -> dict[str, Any]:
+    return {"statusCode": 401, "headers": {}, "body": "Unauthorized"}
+
+
+def _claims_problem(claims: dict[str, Any], query: str) -> str | None:
+    """What `shopifyapp` leaves unchecked. None if the claims are fine, else a log code."""
+    if not isinstance(claims.get("exp"), int) or not isinstance(claims.get("nbf"), int):
+        return "missing_exp_or_nbf"
+    dest = urlparse(str(claims.get("dest", ""))).hostname or ""
+    if not _SHOP_DOMAIN.match(dest):
+        return "invalid_dest"
+    if (urlparse(str(claims.get("iss", ""))).hostname or "") != dest:
+        return "iss_dest_mismatch"
+    shop_param = parse_qs(query).get("shop", [dest])[0]
+    if shop_param != dest:
+        return "shop_param_mismatch"
+    return None
+
+
+@logger.inject_lambda_context(clear_state=True)
+def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
+    path = event.get("rawPath", "")
+    query = event.get("rawQueryString", "")
+    request: RequestInput = {
+        "method": event["requestContext"]["http"]["method"],
+        "headers": headers,
+        "url": f"https://{event['requestContext']['domainName']}{path}" + (f"?{query}" if query else ""),
+        "body": "",
+    }
+    app = _app()
+
+    if path == PATCH_ID_TOKEN_PATH:
+        patch = app.app_home_patch_id_token(request)
+        return _http(patch.response)
+
+    result = app.verify_app_home_req(request, PATCH_ID_TOKEN_PATH)
+    if not result.ok or result.id_token is None:
+        # 302 to the bounce page for a document request, 401 for a fetch. Never log the request.
+        logger.warning(
+            "App home request not verified", extra={"event": "app_home.unverified", "code": result.log.code}
+        )
+        return _http(result.response)
+
+    problem = _claims_problem(result.id_token.claims, query)
+    if problem:
+        logger.warning("ID token claims rejected", extra={"event": "app_home.unverified", "code": problem})
+        return _unauthorized()
+
+    shop = shop_tokens.domain(str(result.shop))
+    logger.append_keys(shop=shop)
+    if not shop_tokens.has_fresh_token(shop_tokens.get(shop)):
+        with httpx.Client(timeout=5) as client:
+            exchange = app.exchange_using_token_exchange(
+                "offline",
+                id_token=result.id_token,
+                invalid_token_response=result.invalid_token_response,
+                expiring=True,
+                http_client=client,
+            )
+        if not exchange.ok or exchange.access_token is None:
+            logger.error(
+                "Token exchange failed",
+                extra={"event": "shop.token_exchange_failed", "code": exchange.log.code},
+            )
+            return _http(exchange.response)
+        shop_tokens.save_install(shop, exchange.access_token, os.environ["SHOPIFY_CLIENT_ID"])
+        logger.info(
+            "Offline token stored",
+            extra={"event": "shop.installed", "expiring": exchange.access_token.expires is not None},
+        )
+
+    body = PAGE.format(client_id=html.escape(os.environ["SHOPIFY_CLIENT_ID"], quote=True))
+    return {
+        "statusCode": 200,
+        "headers": {
+            **result.response.headers,  # CSP frame-ancestors for this shop + admin.shopify.com
+            # The library preloads `polaris.js`; preload what PAGE actually loads.
+            "Link": f'<{APP_BRIDGE}>; rel="preload"; as="script", <{POLARIS}>; rel="preload"; as="script"',
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+        },
+        "body": body,
+    }

@@ -10,6 +10,7 @@ import secrets
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import boto3
@@ -17,6 +18,7 @@ import pytest
 from botocore.exceptions import EndpointConnectionError
 from moto import mock_aws
 
+from ar2p_checkout import shop_tokens
 from ar2p_checkout import shopify_webhooks as wh
 
 BODY = json.dumps({"id": 820982911946154508, "name": "#1001", "currency": "MXN"}, separators=(",", ":"))
@@ -51,14 +53,21 @@ def aws(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
             AttributeDefinitions=[{"AttributeName": "eventKey", "AttributeType": "S"}],
             BillingMode="PAY_PER_REQUEST",
         )
+        ddb.create_table(
+            TableName="Shops",
+            KeySchema=[{"AttributeName": "shop", "KeyType": "HASH"}],
+            AttributeDefinitions=[{"AttributeName": "shop", "AttributeType": "S"}],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        monkeypatch.setenv("SHOPS_TABLE_NAME", "Shops")
         sqs = boto3.client("sqs")
         queue_url = sqs.create_queue(QueueName="jobs")["QueueUrl"]
         monkeypatch.setenv("EVENTS_TABLE_NAME", "Events")
         monkeypatch.setenv("JOBS_QUEUE_URL", queue_url)
-        for fn in (wh._dynamodb, wh._sqs, wh._client_secret):
+        for fn in (wh._dynamodb, wh._sqs, wh._client_secret, shop_tokens._ddb):
             fn.cache_clear()
         yield {"secret": secret, "ddb": ddb, "sqs": sqs, "queue_url": queue_url}
-        for fn in (wh._dynamodb, wh._sqs, wh._client_secret):
+        for fn in (wh._dynamodb, wh._sqs, wh._client_secret, shop_tokens._ddb):
             fn.cache_clear()
 
 
@@ -73,6 +82,7 @@ def make_event(
     topic: str = "orders/create",
     webhook_id: str = "b54557e4-bdd9-4b37-8a5f-bf7d70bcd043",
     b64: bool = False,
+    triggered_at: str | None = None,
 ) -> dict[str, Any]:
     headers = {
         # Mixed case on purpose: HTTP/2 lowercases, but don't rely on it.
@@ -85,6 +95,8 @@ def make_event(
     }
     if hmac_value is not None:
         headers["X-Shopify-Hmac-Sha256"] = hmac_value
+    if triggered_at is not None:
+        headers["X-Shopify-Triggered-At"] = triggered_at
     return {
         "version": "2.0",
         "routeKey": "POST /shopify/webhooks",
@@ -313,3 +325,102 @@ def test_logs_never_contain_body_or_secret(aws: dict[str, Any], caplog: pytest.L
     assert "webhook.signature_invalid" in out
     assert "#1001" not in out
     assert aws["secret"] not in out
+
+
+UNINSTALL_BODY = json.dumps({"id": 1, "myshopify_domain": "ar2p-dev.myshopify.com"})
+
+
+def seed_shop(aws: dict[str, Any], installed_at: int) -> None:
+    aws["ddb"].put_item(
+        TableName="Shops",
+        Item={
+            "shop": {"S": "ar2p-dev.myshopify.com"},
+            "status": {"S": "ACTIVE"},
+            "shopKey": {"S": "k" * 22},
+            "installedAt": {"N": str(installed_at)},
+            "accessToken": {"B": b"encrypted-access"},
+            "refreshToken": {"B": b"encrypted-refresh"},
+            "peyApiKey": {"B": b"encrypted-pey"},
+            "peyWebhookSecret": {"B": b"encrypted-whsec"},
+            "manualMethodName": {"S": "Pagar con CoDi (pey)"},
+        },
+    )
+
+
+def shop_row(aws: dict[str, Any]) -> dict[str, Any] | None:
+    item = aws["ddb"].get_item(TableName="Shops", Key={"shop": {"S": "ar2p-dev.myshopify.com"}}).get("Item")
+    return dict(item) if item else None
+
+
+def uninstall_event(aws: dict[str, Any], webhook_id: str, triggered_at: str) -> dict[str, Any]:
+    return make_event(
+        UNINSTALL_BODY,
+        hmac_value=sign(UNINSTALL_BODY.encode(), aws["secret"]),
+        topic="app/uninstalled",
+        webhook_id=webhook_id,
+        triggered_at=triggered_at,
+    )
+
+
+def test_uninstall_twice_wipes_secrets_once_and_stays_uninstalled(aws: dict[str, Any]) -> None:
+    seed_shop(aws, installed_at=int(time.time()) - 3600)
+    now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+    # Two distinct deliveries (Shopify can send the topic again with a new webhook id).
+    first = call(uninstall_event(aws, "uninstall-1", now))
+    second = call(uninstall_event(aws, "uninstall-2", now))
+
+    assert first["statusCode"] == second["statusCode"] == 200
+    row = shop_row(aws)
+    assert row is not None
+    assert row["status"]["S"] == "UNINSTALLED"
+    assert not {"accessToken", "refreshToken", "peyApiKey", "peyWebhookSecret"} & row.keys()
+    # Kept, so a reinstall gets the same Pey webhook URL and settings.
+    assert row["shopKey"]["S"] == "k" * 22
+    assert row["manualMethodName"]["S"] == "Pagar con CoDi (pey)"
+    assert [m["topic"] for m in queued(aws)] == ["app/uninstalled", "app/uninstalled"]
+
+
+def test_late_uninstall_from_previous_install_keeps_reinstall_tokens(aws: dict[str, Any]) -> None:
+    seed_shop(aws, installed_at=int(time.time()))
+    an_hour_ago = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+
+    resp = call(uninstall_event(aws, "uninstall-old", an_hour_ago))
+
+    assert resp["statusCode"] == 200
+    row = shop_row(aws)
+    assert row is not None
+    assert row["status"]["S"] == "ACTIVE"
+    assert row["accessToken"]["B"] == b"encrypted-access"
+
+
+def test_uninstall_for_unknown_shop_creates_no_row(aws: dict[str, Any]) -> None:
+    resp = call(uninstall_event(aws, "uninstall-x", datetime.now(UTC).isoformat()))
+
+    assert resp["statusCode"] == 200
+    assert shop_row(aws) is None
+
+
+def test_uninstall_write_failure_is_500_and_retry_applies(
+    aws: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed_shop(aws, installed_at=int(time.time()) - 3600)
+    now = datetime.now(UTC).isoformat()
+    real = shop_tokens._ddb()
+    original = real.update_item
+    down = True
+
+    def flaky(**kwargs: Any) -> Any:
+        if down:
+            raise EndpointConnectionError(endpoint_url="https://dynamodb.test")
+        return original(**kwargs)
+
+    monkeypatch.setattr(real, "update_item", flaky)
+    assert call(uninstall_event(aws, "uninstall-r", now))["statusCode"] == 500
+    assert queued(aws) == []
+
+    down = False
+    assert call(uninstall_event(aws, "uninstall-r", now))["statusCode"] == 200
+    row = shop_row(aws)
+    assert row is not None
+    assert row["status"]["S"] == "UNINSTALLED"
