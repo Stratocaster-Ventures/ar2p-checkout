@@ -245,7 +245,7 @@ All four tables exist in CDK as of PR #4 (`Events` since PR #1). Prod: PITR on a
 | `dev` | deployed stack, dev store, simulated webhooks | mock by default; live **only** via the live-test script with $0.01 to `CODI_TEST_PHONE` | dev store |
 | `prod` | demo, judges, pilots | live | demo store + pilot stores |
 
-- One AWS account, region `us-east-1` by default (Q-REGION).
+- One AWS account, region `us-east-2` (Q-REGION, decided Dec 1), CLI profile `ar2p`.
 - AWS budget of $20/month, `ar2p-monthly`, created by the prod stack only (PR #4), notifying the alerts topic.
 - Reserved concurrency 10 on the Shopify webhook Lambda, prod only (PR #1). Check the account's concurrency quota
   first.

@@ -43,7 +43,7 @@ answered, so nothing blocks. "J" = Jose, "A" = coding agent. IDs match the plann
 | Q-BUDGET-OWNER | Budget `ar2p-monthly` is account-wide; if the `ar2p` stack also creates it, the second deploy fails. Which stack owns it? | J | This app's prod stack (PR #4) |
 | Q-SETTLE-LEASE | The 60 s settle lease: a `mark_paid` slower than that can be retried by a second worker | Measure Shopify latency in S3 | 60 s (`shortcut:` in PR #3) |
 | Q-CLIENT-SECRET-KMS | The Shopify client secret uses the default `aws/secretsmanager` key, while the stack rule is "Secrets Manager plus a KMS CMK" | J | Default key (PR #1); moving to the CMK needs a key-policy grant |
-| Q-REGION | `us-east-1` or `mx-central-1`? | A checks service availability once AWS access exists → J | `us-east-1` |
+| Q-REGION | `us-east-1` or `mx-central-1`? | A → J | **Decided Dec 1: `us-east-2`.** The AWS project uses the new AWS experience, which fixes one Region per project (us-east-2). All our services are on its free plan; cross-Region features are not. |
 
 ## Contradictions to resolve
 
