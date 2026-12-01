@@ -52,6 +52,10 @@ E6–E9 (mandate refusals) are `ar2p` scenarios. Simulator knobs by phone suffix
 never pays, `…0003` pays twice, `…0004` 429, `…0005` 503, `…0006` timeout then success, `…0007` webhook 3× out of
 order, `…0008` webhook never delivered) are documented with the simulator in `ar2p`.
 
+E1, E2, E3 (without resend), E4, E11 and E12 run locally with `scripts/e2e_checkout_payment.py` (PR #7): the Pey
+simulator in-process, DynamoDB Local (`E2E_DDB_URL`), respx-mocked Admin GraphQL. Each `orders/create` is delivered
+twice.
+
 Local today: `scripts/e2e_shopify_webhooks.py` (PR #1) drives the webhook Lambda over HTTP with DynamoDB Local and an
 in-process moto server, and refuses to run if any boto3 endpoint resolves to `amazonaws.com`.
 

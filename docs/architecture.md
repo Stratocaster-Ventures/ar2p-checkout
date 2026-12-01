@@ -61,11 +61,11 @@ flowchart LR
 |-----------|---------|----------------|--------|
 | App home | Lambda (Py) | Embedded admin (App Bridge + Polaris web components): onboarding, charges list, settings | planned |
 | Shopify webhooks | Lambda (Py) | Verify HMAC, dedupe, enqueue. Topics: `orders/create`, `orders/cancelled`, `app/uninstalled`, GDPR ×3 | PR #1 |
-| Pey webhooks | Lambda (Py) | `POST /pey/webhooks/{shopKey}`: verify the Standard Webhooks signature with that shop's secret, dedupe by `webhook-id`, enqueue | planned |
+| Pey webhooks | Lambda (Py) | `POST /pey/webhooks/{shopKey}`: verify the Standard Webhooks signature with that shop's secret, dedupe by `webhook-id`, enqueue | PR #7 |
 | Extension API | Lambda (Py) | Thank-you block calls: status, confirm phone + send, resend, QR. Verifies the extension session token | planned |
 | UCP business API | Lambda (Py) | Per-shop profile, `catalog/search`, `checkout-sessions` create/get/update/complete/cancel | planned |
-| Worker | Lambda (Py) on SQS | All side effects: Pey calls, Shopify mutations, scheduler create/delete, state transitions | planned (FSM + repository in PR #3) |
-| Expiry scheduler | EventBridge Scheduler (one-time) + 5-min sweeper schedule | Poll Pey when a push expires (Pey sends no expiry event) | sweeper in PR #4 |
+| Worker | Lambda (Py) on SQS | All side effects: Pey calls, Shopify mutations, scheduler create/delete, state transitions | PR #7 (FSM + repository in PR #3) |
+| Expiry scheduler | EventBridge Scheduler (one-time) + 5-min sweeper schedule | Poll Pey when a push expires (Pey sends no expiry event) | sweeper schedule in PR #4; one-time timers and the sweep job in PR #7 |
 
 The checkout UI extension is the only part not deployed by CDK: Shopify builds and hosts it (`shopify app deploy`).
 
@@ -150,6 +150,7 @@ stateDiagram-v2
   CREATED --> REQUESTED: POST /codi/pn 200 (store transactionId, codiId)
   CREATED --> FAILED: Pey 4xx (INVALID_STATE, INVALID_PARAMETER…)
   CREATED --> CREATED: Pey clean 429/503 (retry w/ backoff, max 3)
+  CREATED --> NEEDS_ATTENTION: PUSH_UNCERTAIN (unknown outcome or push lease ran out)
   REQUESTED --> PAID: webhook codi.pn.payment_received OR poll status=PAID
   REQUESTED --> EXPIRED: expires_at + 30s and poll status=PENDING
   EXPIRED --> PAID: late webhook/poll PAID (money arrived; still honor)
@@ -181,8 +182,12 @@ Rules:
   - A sweeper runs every 5 min for `REQUESTED` charges past due, as a backstop.
 - **Live poll.** While the Thank-you block or widget is open, the status endpoint may call `GET /transaction/{id}` at
   most once per 5 s per charge.
-- **Uncertain push.** Only a clean 429/503 is retried; a timeout or other 5xx leaves the charge `CREATED` with no
-  automatic resend ([ADR 005](adr/005-uncertain-push-needs-attention.md)).
+- **Uncertain push.** Only a clean 429/503 is retried; a timeout or other 5xx is `PUSH_UNCERTAIN` →
+  `NEEDS_ATTENTION`, never resent ([ADR 005](adr/005-uncertain-push-needs-attention.md)).
+- **Push intent.** Before calling `POST /codi/pn`, the worker writes a push-intent lease (`pushAttempt`,
+  `pushLeaseUntil`) on the charge. A redelivery that finds a lease still running retries later; one that finds it
+  expired (the worker died mid-push) applies `PUSH_UNCERTAIN` and never pushes again
+  ([ADR 008](adr/008-push-intent-lease.md)).
 - **Order-level guard.** Before marking paid, re-read the Shopify order or draft. Already paid or cancelled →
   `NEEDS_ATTENTION`. Never call `orderMarkAsPaid` twice.
 - **Amount check.** The webhook `amount` must equal the charge amount. On a mismatch → `NEEDS_ATTENTION`, never paid.
@@ -230,12 +235,12 @@ All four tables exist in CDK as of PR #4 (`Events` since PR #1). Prod: PITR on a
 | Table | PK | Key attributes | GSIs |
 |-------|----|----------------|------|
 | `Shops` | `shop` (myshopify domain) | `shopKey` (random 22-char, used in the Pey webhook path), `status` (`ACTIVE`/`UNINSTALLED`), `accessToken`† + `refreshToken`† + `tokenExpiresAt`, `scopes`, `peyApiKey`†, `peyWebhookSecret`†, `manualMethodName` (default `Pagar con CoDi (pey)`), `autoSend` (bool), `expirationSec` (≥ 360), `agentSalesEnabled`, `numRefSeq`, `onboardingStep`, `createdAt`, `clientId` | `byShopKey` (`shopKey`) |
-| `Charges` | `chargeId` (ULID) | `shop`, `source` (`CHECKOUT`/`AGENT`), `orderId` / `draftOrderId` / `checkoutId`, `orderKey` (`{shop}#{orderId}`), `orderName`, `amountCentavos`, `currency`, `phoneMasked`, `phoneEnc`†, `kind` (`PN`/`QR`), `numRef`, `concept`, `peyTransactionId`, `codiId`, `qrId`, `state`, `version`, `requestedAt`, `expiresAt`, `paidAt`, `settledAt`, `lastPolledAt`, `attempt`, `supersededBy`, `error` | `byOrder` (`orderKey`, `createdAt`), `byTxn` (`peyTransactionId`), `byStateDue` (`state`, `expiresAt`) sparse |
+| `Charges` | `chargeId` (ULID) | `shop`, `source` (`CHECKOUT`/`AGENT`), `orderId` / `draftOrderId` / `checkoutId`, `orderKey` (`{shop}#{orderId}`), `orderName`, `amountCentavos`, `currency`, `phoneMasked`, `phoneEnc`†, `kind` (`PN`/`QR`), `numRef`, `concept`, `peyTransactionId`, `codiId`, `qrId`, `state`, `version`, `requestedAt`, `expiresAt`, `paidAt`, `settledAt`, `lastPolledAt`, `attempt`, `pushAttempt`, `pushLeaseUntil` (push-intent lease, ADR 008), `supersededBy`, `error` | `byOrder` (`orderKey`, `createdAt`), `byTxn` (`peyTransactionId`), `byStateDue` (`state`, `expiresAt`) sparse |
 | `Charges`, order record | `order#{shop}#{orderId}` | `headChargeId` (the one charge that may be `REQUESTED`), `settledBy` (the charge that marked the order paid), `settleLeaseUntil` (epoch seconds, number), `markAttemptedBy`. No `state`, so it stays out of `byStateDue`. Makes create, resend and settle atomic per order (PR #3). | — |
 | `Checkouts` | `checkoutId` (ULID) | `shop`, `draftOrderId`, `lineItems`, `buyer` (minimal), `shippingAddress`†, `totals`, `ucpStatus`, `platformId`, `mandateRef`, `expiresAt`, `ttl` (epoch seconds = `expiresAt` + 7 d, PR #4) | `byShop` |
 | `Events` | `eventKey` (`pey#{webhook-id}` / `shopify#{X-Shopify-Webhook-Id}`) | `state` (`PENDING`/`DONE`), `leaseUntil`, `receivedAt`, `ttl` (7 d) | — |
 
-† = KMS envelope-encrypted attribute.
+† = KMS-encrypted attribute: DynamoDB Binary holding a direct `kms:Encrypt` ciphertext under the stage CMK, with encryption context `{shop, attr}` (`attr` = the attribute name), so a blob copied to another shop or attribute won't decrypt. The key policy grants each Lambda role only the attributes it uses.
 
 ## 8. Environments and deployment
 
@@ -265,8 +270,9 @@ All four tables exist in CDK as of PR #4 (`Events` since PR #1). Prod: PITR on a
   |-------|--------|
   | Jobs DLQ depth > 0 → alerts | PR #1 (action added in PR #4) |
   | `ChargeNeedsAttention` Sum over 5 min > 0 → alerts | PR #4 |
-  | Worker errors > 0 in 5 min | planned (needs the worker) |
-  | Charges stuck in `PAID` (not `SETTLED`) > 2 min | planned (needs the worker) |
+  | Worker errors > 0 in 5 min | PR #7 |
+  | `SweepFailures` (worker) > 0 in 15 min | PR #7 |
+  | Charges stuck in `PAID` (not `SETTLED`) > 2 min | the sweeper settles them (PR #7), but **no alarm yet** (Q-STUCK-PAID-ALARM) |
 
 - **`ChargeNeedsAttention` contract** (the worker must emit exactly this): Powertools metric, unit Count, value 1
   per transition into `NEEDS_ATTENTION`, namespace `AR2PCheckout/{stage}`, `POWERTOOLS_SERVICE_NAME=worker` (gives

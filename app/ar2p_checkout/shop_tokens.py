@@ -40,6 +40,14 @@ class ShopNotActiveError(Exception):
     """No usable token: the shop never installed, uninstalled, or its refresh token is dead."""
 
 
+class RefreshFailedError(Exception):
+    """The refresh call failed for a reason that may pass (network, 5xx, 429): retry later."""
+
+
+# Refresh outcomes that no retry fixes: the merchant must open the app again (shopifyapp result codes).
+_DEAD_REFRESH = frozenset({"invalid_grant", "refresh_token_expired", "invalid_client"})
+
+
 @cache
 def _ddb() -> Any:
     return boto3.client("dynamodb", config=_AWS_CONFIG)
@@ -48,6 +56,16 @@ def _ddb() -> Any:
 @cache
 def _kms() -> Any:
     return boto3.client("kms", config=_AWS_CONFIG)
+
+
+@cache
+def shopify_app() -> ShopifyApp:
+    """The app's `shopifyapp` client (token exchange and refresh), shared by app home and the worker."""
+    # shortcut: cached per container, so a rotated secret needs a redeploy; upgrade with old_client_secret.
+    secret = boto3.client("secretsmanager", config=_AWS_CONFIG).get_secret_value(
+        SecretId=os.environ["SHOPIFY_CLIENT_SECRET_NAME"]
+    )["SecretString"]
+    return ShopifyApp(client_id=os.environ["SHOPIFY_CLIENT_ID"], client_secret=str(secret))
 
 
 def _table() -> str:
@@ -208,21 +226,29 @@ def access_token(shop: str, app: ShopifyApp, http_client: httpx.Client | None = 
         http_client=http_client,
     )
     if not result.ok or result.access_token is None:
-        raise ShopNotActiveError(f"{shop}: refresh failed ({result.log.code})")
+        if result.log.code in _DEAD_REFRESH:
+            raise ShopNotActiveError(f"{shop}: refresh refused ({result.log.code})")
+        raise RefreshFailedError(f"{shop}: refresh failed ({result.log.code})")
     sets, removes, values = _token_updates(shop, result.access_token)
     values[":active"] = {"S": "ACTIVE"}
+    values[":old"] = item["tokenExpiresAt"]  # present: a token without expiry never gets here
     try:
-        # Only while still installed: a refresh racing an uninstall must not bring the tokens back.
+        # Only while still installed (a refresh racing an uninstall must not bring the tokens back) and only
+        # over the pair we refreshed: a concurrent refresh that stored first keeps its (newer) pair.
         _ddb().update_item(
             TableName=_table(),
             Key={"shop": {"S": shop}},
             UpdateExpression="SET " + ", ".join(sets) + (" REMOVE " + ", ".join(removes) if removes else ""),
-            ConditionExpression="#s = :active",
+            ConditionExpression="#s = :active AND tokenExpiresAt = :old",
             ExpressionAttributeNames={"#s": "status"},
             ExpressionAttributeValues=values,
         )
     except ClientError as exc:
-        if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+        stored = get(shop)
+        if not has_fresh_token(stored):
             raise ShopNotActiveError(shop) from exc
-        raise
+        assert stored is not None
+        return decrypt(shop, "accessToken", bytes(stored["accessToken"]["B"]))
     return result.access_token.token

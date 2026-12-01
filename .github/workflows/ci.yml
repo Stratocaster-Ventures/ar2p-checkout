@@ -18,6 +18,9 @@ jobs:
     timeout-minutes: 15
     env:
       STAGE: ci  # PEY_API_KEY is never set in CI; the client refuses live calls without it.
+      # Q-AR2P-DEP (ADR 007): the private `ar2p` library can't be installed here yet. tests/payment/ skips with
+      # that reason, and `make synth` bundles the Lambdas without it (synth only; CI never deploys).
+      AR2P_BUNDLE_OPTIONAL: "1"
     services:
       # DynamoDB-backed tests fail (not skip) when CI is set and this isn't reachable.
       dynamodb:

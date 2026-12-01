@@ -18,15 +18,12 @@ import html
 import os
 import re
 from datetime import UTC, datetime
-from functools import cache
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-import boto3
 import httpx
 from aws_lambda_powertools import Logger
 from botocore.config import Config
-from shopify_app import ShopifyApp
 from shopify_app.types import RequestInput, Res
 
 from ar2p_checkout import shop_tokens
@@ -62,13 +59,7 @@ PAGE = f"""<!doctype html>
 """
 
 
-@cache
-def _app() -> ShopifyApp:
-    # shortcut: cached per container, so a rotated secret needs a redeploy; upgrade with old_client_secret.
-    secret = boto3.client("secretsmanager", config=_AWS_CONFIG).get_secret_value(
-        SecretId=os.environ["SHOPIFY_CLIENT_SECRET_NAME"]
-    )["SecretString"]
-    return ShopifyApp(client_id=os.environ["SHOPIFY_CLIENT_ID"], client_secret=str(secret))
+_app = shop_tokens.shopify_app
 
 
 def _http(res: Res, extra_headers: dict[str, str] | None = None) -> dict[str, Any]:

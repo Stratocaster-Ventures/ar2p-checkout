@@ -68,11 +68,12 @@ class AppHome(Construct):
                 principals=[iam.ArnPrincipal(role.role_arn)],
                 actions=["kms:Encrypt", "kms:Decrypt"],
                 resources=["*"],
-                # Only with our {shop, attr} encryption context: no other use of the key.
-                # (ForAllValues passes on an empty context, hence the Null check.)
+                # Only with our {shop, attr} encryption context and only the Shopify tokens: no other use of
+                # the key. (ForAllValues passes on an empty context, hence the Null check.)
                 conditions={
                     "ForAllValues:StringEquals": {"kms:EncryptionContextKeys": ["shop", "attr"]},
                     "Null": {"kms:EncryptionContext:shop": "false", "kms:EncryptionContext:attr": "false"},
+                    "StringEquals": {"kms:EncryptionContext:attr": ["accessToken", "refreshToken"]},
                 },
             )
         )

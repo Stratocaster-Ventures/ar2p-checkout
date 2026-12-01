@@ -6,6 +6,7 @@ platform's wheels. Unit tests skip bundling via the `aws:cdk:bundling-stacks` co
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -18,6 +19,7 @@ from aws_cdk import aws_lambda as lambda_
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 APP_DIR = REPO_ROOT / "app"
+AR2P_DIR = REPO_ROOT / "vendor" / "ar2p"  # gitignored link to an `ar2p` checkout (ADR 007, Q-AR2P-DEP)
 
 
 @jsii.implements(cdk.ILocalBundling)
@@ -39,6 +41,17 @@ class _UvBundling:
                  "--only-binary", ":all:"],
                 cwd=REPO_ROOT, check=True,
             )  # fmt: skip
+        if (AR2P_DIR / "pyproject.toml").exists():
+            # Its runtime deps (httpx, pydantic, standardwebhooks) are already in the locked export above.
+            subprocess.run(  # noqa: S603
+                [uv, "pip", "install", "--quiet", "--no-deps", "--target", output_dir,
+                 "--python-platform", "aarch64-manylinux2014", "--python-version", "3.12", str(AR2P_DIR)],
+                cwd=REPO_ROOT, check=True,
+            )  # fmt: skip
+        elif not os.environ.get("AR2P_BUNDLE_OPTIONAL"):
+            # A bundle without `ar2p` would deploy Lambdas that crash on import. CI (synth only, never
+            # deploys) sets AR2P_BUNDLE_OPTIONAL=1 until Q-AR2P-DEP is answered.
+            raise RuntimeError("vendor/ar2p is missing: run `make ar2p-link AR2P=/path/to/ar2p`")
         shutil.copytree(
             APP_DIR / "ar2p_checkout",
             Path(output_dir) / "ar2p_checkout",

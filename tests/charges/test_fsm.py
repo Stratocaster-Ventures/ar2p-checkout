@@ -44,6 +44,8 @@ SPEC_EDGES = {
     (S.CREATED, E.AMOUNT_MISMATCH, S.NEEDS_ATTENTION),
     (S.FAILED, E.PAYMENT_RECEIVED, S.NEEDS_ATTENTION),
     (S.FAILED, E.AMOUNT_MISMATCH, S.NEEDS_ATTENTION),
+    # ADR 008: an uncertain push (timeout, or a worker that died mid-push) is never pushed again
+    (S.CREATED, E.PUSH_UNCERTAIN, S.NEEDS_ATTENTION),
 }
 ALLOWED = {(s, e): d for s, e, d in SPEC_EDGES}
 FORBIDDEN = sorted(set(product(State, Event)) - ALLOWED.keys() - fsm.REPLAYS)

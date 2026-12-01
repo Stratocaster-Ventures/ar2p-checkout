@@ -27,6 +27,9 @@ class Event(StrEnum):
     # Only a clean 429/503 (Pey rejected the request; PEY_API.md §11). A timeout, reset or other 5xx is
     # `PeyOutcomeUnknown` in the Pey client: no event, the charge stays CREATED and must not be re-pushed.
     PUSH_RETRYABLE = "PUSH_RETRYABLE"
+    # `PeyOutcomeUnknown`, or a worker that died mid-push (push-intent lease ran out): the push may have
+    # reached the buyer, so never push again; a human looks at it (ADR 005, ADR 008).
+    PUSH_UNCERTAIN = "PUSH_UNCERTAIN"
     PAYMENT_RECEIVED = "PAYMENT_RECEIVED"  # webhook codi.pn.payment_received or poll PAID, amount matches
     AMOUNT_MISMATCH = "AMOUNT_MISMATCH"  # payment arrived with a different amount
     EXPIRY_CONFIRMED = "EXPIRY_CONFIRMED"  # expires_at + 30 s passed and poll still PENDING
@@ -42,6 +45,7 @@ TRANSITIONS: dict[tuple[State, Event], State] = {
     (S.CREATED, E.PUSH_ACCEPTED): S.REQUESTED,
     (S.CREATED, E.PUSH_REJECTED): S.FAILED,
     (S.CREATED, E.PUSH_RETRYABLE): S.CREATED,
+    (S.CREATED, E.PUSH_UNCERTAIN): S.NEEDS_ATTENTION,
     (S.REQUESTED, E.PAYMENT_RECEIVED): S.PAID,
     (S.EXPIRED, E.PAYMENT_RECEIVED): S.PAID,  # late payment: the money arrived, still honor it
     (S.SUPERSEDED, E.PAYMENT_RECEIVED): S.PAID,  # payment on a superseded charge still counts
@@ -186,6 +190,7 @@ def apply(charge: Charge, event: Event, now: datetime, **fields: Any) -> Charge:
         E.AMOUNT_MISMATCH: {"paid_at": now, "error": "amount_mismatch"},
         E.ORDER_MARKED_PAID: {"settled_at": now},
         E.ORDER_ALREADY_CLOSED: {"error": "order_already_closed"},
+        E.PUSH_UNCERTAIN: {"error": "push_outcome_unknown"},
     }
     stamp = stamps.get(event, {})
     if event is E.PUSH_ACCEPTED:

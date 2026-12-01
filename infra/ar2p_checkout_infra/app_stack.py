@@ -10,6 +10,7 @@ from aws_cdk import aws_dynamodb as dynamodb
 from aws_cdk import aws_iam as iam
 from aws_cdk import aws_kms as kms
 from aws_cdk import aws_lambda as lambda_
+from aws_cdk import aws_lambda_event_sources as lambda_event_sources
 from aws_cdk import aws_logs as logs
 from aws_cdk import aws_scheduler as scheduler
 from aws_cdk import aws_scheduler_targets as scheduler_targets
@@ -109,6 +110,8 @@ class CheckoutAppStack(cdk.Stack):
         jobs = sqs.Queue(
             self,
             "Jobs",
+            # ≥ 6 x the worker timeout (60 s), as AWS recommends for Lambda event sources.
+            visibility_timeout=cdk.Duration.seconds(360),
             encryption=sqs.QueueEncryption.SQS_MANAGED,
             enforce_ssl=True,
             dead_letter_queue=sqs.DeadLetterQueue(queue=jobs_dlq, max_receive_count=5),
@@ -239,6 +242,14 @@ class CheckoutAppStack(cdk.Stack):
             # The first prod deploy must not create the budget before budgets.amazonaws.com may publish.
             budget.node.add_dependency(alerts.node.find_child("Policy"))
 
+        def _log_group(construct_id: str) -> logs.LogGroup:
+            return logs.LogGroup(
+                self,
+                construct_id,
+                retention=logs.RetentionDays.TWO_WEEKS,
+                removal_policy=cdk.RemovalPolicy.DESTROY,
+            )
+
         client_secret = secretsmanager.Secret.from_secret_name_v2(
             self, "ShopifyClientSecret", f"/{stage}/ar2p-checkout/shopify-client-secret"
         )
@@ -261,12 +272,7 @@ class CheckoutAppStack(cdk.Stack):
                 "POWERTOOLS_SERVICE_NAME": "shopify-webhooks",
                 "STAGE": stage,
             },
-            log_group=logs.LogGroup(
-                self,
-                "ShopifyWebhooksLogs",
-                retention=logs.RetentionDays.TWO_WEEKS,
-                removal_policy=cdk.RemovalPolicy.DESTROY,
-            ),
+            log_group=_log_group("ShopifyWebhooksLogs"),
         )
         events.grant(webhooks_fn, "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem")
         jobs.grant_send_messages(webhooks_fn)
@@ -288,6 +294,7 @@ class CheckoutAppStack(cdk.Stack):
             integration=integrations.HttpLambdaIntegration("ShopifyWebhooksIntegration", webhooks_fn),
         )
         cdk.CfnOutput(self, "ShopifyWebhooksUrl", value=f"{api.api_endpoint}/shopify/webhooks")
+
         AppHome(
             self,
             "AppHome",
@@ -297,3 +304,158 @@ class CheckoutAppStack(cdk.Stack):
             secrets_key=self.secrets_key,
             client_secret=client_secret,
         )
+
+        self._checkout_payment(
+            stage=stage,
+            api=api,
+            jobs=jobs,
+            events=events,
+            alert_action=alert_action,
+            log_group=_log_group,
+            client_secret=client_secret,
+        )
+
+    def _checkout_payment(
+        self,
+        *,
+        stage: str,
+        api: apigw.HttpApi,
+        jobs: sqs.Queue,
+        events: dynamodb.TableV2,
+        alert_action: cw_actions.SnsAction,
+        log_group: Any,
+        client_secret: secretsmanager.ISecret,
+    ) -> None:
+        """Worker (SQS consumer) and Pey webhook endpoint: the CoDi checkout path (codi-checkout-payment)."""
+        prod = stage == "prod"
+        worker_env = {
+            "CHARGES_TABLE": self.charges.table_name,
+            "SHOPS_TABLE": self.shops.table_name,
+            # shop_tokens.access_token(): refreshes the 1-hour Admin token (#6) and stores the rotation.
+            "SHOPS_TABLE_NAME": self.shops.table_name,
+            "SECRETS_KEY_ID": self.secrets_key.key_arn,
+            "SHOPIFY_CLIENT_SECRET_NAME": client_secret.secret_name,
+            "SHOPIFY_CLIENT_ID": self.node.try_get_context("shopifyClientId") or "",
+            "STAGE": stage,
+            "SCHEDULE_GROUP": self.schedule_group.schedule_group_name,
+            "SCHEDULER_ROLE_ARN": self.scheduler_role.role_arn,
+            "JOBS_QUEUE_ARN": jobs.queue_arn,
+            "POWERTOOLS_SERVICE_NAME": "worker",  # the `service` dimension of ChargeNeedsAttention
+            "POWERTOOLS_METRICS_NAMESPACE": f"AR2PCheckout/{stage}",
+        }
+        # Non-prod talks to whatever Pey double `-c pey_base_url=…` names; without it the client refuses
+        # the live API (fail closed). The live cap stays 0.01 MXN outside prod (CLAUDE.md §0.2).
+        pey_base_url = self.node.try_get_context("pey_base_url")
+        if pey_base_url and not prod:
+            worker_env["PEY_BASE_URL"] = pey_base_url
+        if not prod:
+            worker_env["PEY_MAX_LIVE_AMOUNT"] = "0.01"
+        worker_fn = lambda_.Function(
+            self,
+            "Worker",
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            architecture=lambda_.Architecture.ARM_64,
+            handler="ar2p_checkout.worker.handler",
+            code=app_code(),
+            memory_size=512,
+            timeout=cdk.Duration.seconds(60),  # Pey create deadline 20 s < this < push lease 90 s (ADR 008)
+            environment=worker_env,
+            log_group=log_group("WorkerLogs"),
+        )
+        worker_fn.add_event_source(
+            # One record per invocation: a push must never share the 60 s budget with other work (ADR 008).
+            lambda_event_sources.SqsEventSource(jobs, batch_size=1, report_batch_item_failures=True)
+        )
+        worker_fn.role.add_managed_policy(self.schedule_writer)  # type: ignore[union-attr]
+        self.charges.grant(
+            worker_fn,
+            "dynamodb:GetItem",
+            "dynamodb:PutItem",
+            "dynamodb:UpdateItem",
+            "dynamodb:Query",
+        )
+        self.shops.grant(worker_fn, "dynamodb:GetItem", "dynamodb:UpdateItem")  # numRefSeq, token refresh
+        client_secret.grant_read(worker_fn)  # the refresh grant is signed with the app's client secret
+
+        pey_fn = lambda_.Function(
+            self,
+            "PeyWebhooks",
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            architecture=lambda_.Architecture.ARM_64,
+            handler="ar2p_checkout.pey_webhooks.handler",
+            code=app_code(),
+            memory_size=256,
+            timeout=cdk.Duration.seconds(10),
+            reserved_concurrent_executions=10 if prod else None,
+            environment={
+                "SHOPS_TABLE": self.shops.table_name,
+                "EVENTS_TABLE_NAME": events.table_name,
+                "JOBS_QUEUE_URL": jobs.queue_url,
+                "POWERTOOLS_SERVICE_NAME": "pey-webhooks",
+                "STAGE": stage,
+            },
+            log_group=log_group("PeyWebhooksLogs"),
+        )
+        self.shops.grant(pey_fn, "dynamodb:GetItem", "dynamodb:Query")  # Query: GSI byShopKey
+        events.grant(
+            pey_fn, "dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"
+        )
+        jobs.grant_send_messages(pey_fn)
+        api.add_routes(
+            path="/pey/webhooks/{shopKey}",
+            methods=[apigw.HttpMethod.POST],
+            integration=integrations.HttpLambdaIntegration("PeyWebhooksIntegration", pey_fn),
+        )
+
+        # Only the attributes each function needs, only on ciphertexts bound to a shop by encryption context
+        # {shop, attr} (shops.py, shop_tokens.py). The key policy must name the role (data-infra). The worker
+        # also encrypts: refreshing the 1-hour Admin token rotates both tokens (shop_tokens.access_token).
+        grants = (
+            (worker_fn, "kms:Decrypt", ["peyApiKey", "accessToken", "refreshToken"]),
+            (worker_fn, "kms:Encrypt", ["accessToken", "refreshToken"]),
+            (pey_fn, "kms:Decrypt", ["peyWebhookSecret"]),
+        )
+        for fn, action, attrs in grants:
+            self.secrets_key.add_to_resource_policy(
+                iam.PolicyStatement(
+                    principals=[fn.role],  # type: ignore[list-item]
+                    actions=[action],
+                    resources=["*"],  # in a key policy, "*" means this key
+                    conditions={
+                        "ForAllValues:StringEquals": {"kms:EncryptionContextKeys": ["shop", "attr"]},
+                        # ForAllValues passes on an empty context; both keys must be present.
+                        "Null": {
+                            "kms:EncryptionContext:shop": "false",
+                            "kms:EncryptionContext:attr": "false",
+                        },
+                        "StringEquals": {"kms:EncryptionContext:attr": attrs},
+                    },
+                )
+            )
+
+        cloudwatch.Alarm(
+            self,
+            "WorkerErrors",
+            metric=worker_fn.metric_errors(period=cdk.Duration.minutes(5)),
+            threshold=0,
+            comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+            evaluation_periods=1,
+            treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
+        ).add_alarm_action(alert_action)
+        # The sweeper retries on its next tick, so its failures are a metric, not Lambda errors.
+        cloudwatch.Alarm(
+            self,
+            "SweepFailures",
+            metric=cloudwatch.Metric(
+                namespace=f"AR2PCheckout/{stage}",
+                metric_name="SweepFailures",
+                dimensions_map={"service": "worker"},
+                statistic="Sum",
+                period=cdk.Duration.minutes(15),
+            ),
+            threshold=0,
+            comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+            evaluation_periods=1,
+            treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
+        ).add_alarm_action(alert_action)
+        cdk.CfnOutput(self, "PeyWebhooksUrlTemplate", value=f"{api.api_endpoint}/pey/webhooks/{{shopKey}}")

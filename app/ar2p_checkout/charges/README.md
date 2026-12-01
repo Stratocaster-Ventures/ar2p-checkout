@@ -12,6 +12,7 @@ stateDiagram-v2
   CREATED --> REQUESTED: POST /codi/pn 200 (store transactionId, codiId)
   CREATED --> FAILED: Pey 4xx (INVALID_STATE, INVALID_PARAMETER…)
   CREATED --> CREATED: Pey 429/5xx (retry w/ backoff, max 3)
+  CREATED --> NEEDS_ATTENTION: push outcome unknown or worker died mid-push (ADR 008)
   REQUESTED --> PAID: webhook codi.pn.payment_received OR poll status=PAID
   REQUESTED --> EXPIRED: expires_at + 30s and poll status=PENDING
   EXPIRED --> PAID: late webhook/poll PAID (money arrived; still honor)
@@ -42,7 +43,7 @@ Pure (`fsm.py`, all times passed in as `now`):
 
 | Name | What it does |
 |---|---|
-| `State`, `Event` | The states and events. Events: `PUSH_ACCEPTED`, `PUSH_REJECTED`, `PUSH_RETRYABLE`, `PAYMENT_RECEIVED`, `AMOUNT_MISMATCH`, `EXPIRY_CONFIRMED`, `SUPERSEDED`, `ORDER_MARKED_PAID`, `ORDER_ALREADY_CLOSED`, `REFUND_RECORDED` |
+| `State`, `Event` | The states and events. Events: `PUSH_ACCEPTED`, `PUSH_REJECTED`, `PUSH_RETRYABLE`, `PUSH_UNCERTAIN`, `PAYMENT_RECEIVED`, `AMOUNT_MISMATCH`, `EXPIRY_CONFIRMED`, `SUPERSEDED`, `ORDER_MARKED_PAID`, `ORDER_ALREADY_CLOSED`, `REFUND_RECORDED` |
 | `Charge` | Frozen dataclass. `amount_centavos` must be an `int` in 1..100,000,000; currency MXN only |
 | `transition(state, event)` | Next state; a replay returns `state`; anything else raises `ForbiddenTransition` |
 | `apply(charge, event, now, **fields)` | New `Charge` with `version + 1` and timestamps set; the same object on a replay. Raises `TooEarly` for an expiry before `expires_at + 30 s`. The third `PUSH_RETRYABLE` becomes `FAILED` |
@@ -63,6 +64,10 @@ Repository (`ChargeRepository(charges_table=None, shops_table=None, dynamodb=Non
 | `record_payment(id, amount_centavos, now)` | Webhook or poll said PAID |
 | `resend(old_id, new_id, now)` | One transaction: old charge updated, order head moved, new charge put |
 | `settle(id, now, read_order_status, mark_paid)` | `PAID` → `SETTLED` or `NEEDS_ATTENTION`. Shopify is injected: `read_order_status(charge) -> OrderStatus`, `mark_paid(charge)` |
+| `claim_push(charge, now)` → `PushClaim` | Push-intent lease before calling Pey: `GO`, `IN_FLIGHT` (retry later) or `UNCERTAIN` (never push again; ADR 008) |
+| `push_in_flight(id, now)` | True while a push-intent lease is live |
+| `by_txn(transaction_id)` | Charge by Pey `transactionId` (GSI `byTxn`, eventually consistent) |
+| `due(state, before)` | Charges in `state` with `expiresAt < before` (GSI `byStateDue`), for the sweeper |
 | `next_num_ref(shop)` | Atomic `ADD` on `Shops.numRefSeq`, mod 10^7, skipping 0. The shop row must exist |
 
 Errors: `ForbiddenTransition`, `TooEarly`, `ResendNotAllowed`, `ConcurrentUpdate` (re-read and retry),
@@ -97,5 +102,5 @@ Charge attributes are the camelCase names from §7.1 (`chargeId`, `amountCentavo
 …), plus `orderKey` (`{shop}#{orderId}`, the `byOrder` GSI key) and `requestedAt` (for the resend cooldown).
 Datetimes must be timezone-aware. They are stored as ISO 8601 strings normalized to UTC, so they sort
 chronologically. The settle lease `settleLeaseUntil` is epoch seconds stored as a number, so it is compared
-numerically. Attributes this package doesn't model (`phoneEnc`, `concept`, `kind`, …) are
+numerically. Attributes this package doesn't model (`phoneEnc`, `concept`, `kind`, `pushAttempt`, `pushLeaseUntil`, …) are
 left untouched by transitions.

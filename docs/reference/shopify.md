@@ -109,15 +109,15 @@ API Gateway HTTP API. `$default` stage throttled at 50 rps / 100 burst (PR #1); 
 
 | Route | Lambda | Auth / verification | Does | Status |
 |-------|--------|---------------------|------|--------|
-| `GET /app`, `GET /app/*` | `app_home` | `verify_app_home_req` (ID token). Token exchange on first load, storing the expiring offline token | Server-rendered admin pages (§8) | planned |
-| `GET /auth/patch-id-token` | `app_home` | — | Token-refresh bounce page required by `shopifyapp` | planned |
+| `GET /app`, `GET /app/*` | `app_home` | `verify_app_home_req` (ID token). Token exchange on first load, storing the expiring offline token | Server-rendered admin pages (§8) | PR #6 (skeleton) |
+| `GET /auth/patch-id-token` | `app_home` | — | Token-refresh bounce page required by `shopifyapp` | PR #6 |
 | `POST /app/api/*` | `app_home` | ID token in `Authorization: Bearer` (`shopify.idToken()`) | Save Pey key, self-test, resend, reconcile | planned |
 | `POST /shopify/webhooks` | `shopify_webhooks` | `verify_webhook_req` (HMAC; 401) + dedupe on `X-Shopify-Webhook-Id` | Enqueue to SQS; 200 within 5 s; unknown topic → 200, ignored | PR #1 |
-| `POST /pey/webhooks/{shopKey}` | `pey_webhooks` | Standard Webhooks with that shop's secret + dedupe on `webhook-id` | Enqueue a `PEY_PAID` job | planned |
+| `POST /pey/webhooks/{shopKey}` | `pey_webhooks` | Standard Webhooks with that shop's secret + dedupe on `webhook-id` | Enqueue a `PEY_PAID` job | PR #7 |
 | `GET /ext/charges`, `POST /ext/charges`, `POST /ext/charges/{id}/resend`, `POST /ext/charges/{id}/qr` | `ext_api` | `verify_checkout_ui_ext_req` (session token; `dest` = shop) + CORS `Access-Control-Allow-Origin: *` | Thank-you block API (§7) | planned |
 | `GET /s/{shopKey}/ucp/profile`, `/s/{shopKey}/ucp/v1/...` | `ucp_api` | `UCP-Agent` header required; platform allowlist (P0: only the AR2P platform profile) | UCP business endpoint (§6) | planned |
-| SQS `jobs` | `worker` | — | All side effects and state transitions | planned |
-| Scheduler (one-time + 5-min sweeper) | via SQS `jobs` (`EXPIRY_CHECK`, `SWEEP`) | — | Expiry polling | sweeper in PR #4 |
+| SQS `jobs` | `worker` | — | All side effects and state transitions | PR #7 |
+| Scheduler (one-time + 5-min sweeper) | via SQS `jobs` (`EXPIRY_CHECK`, `SWEEP`) | — | Expiry polling | sweeper schedule in PR #4; timers and jobs in PR #7 |
 
 ## 4. The manual payment method
 
@@ -134,7 +134,9 @@ hand in onboarding:
 
 The app detects our orders by `"Pagar con CoDi (pey)"` in `order.paymentGatewayNames`. The order fields the worker
 re-reads (GraphQL, because webhook payloads may redact customer data):
-`id name phone shippingAddress{phone} billingAddress{phone} customer{phone} totalOutstandingSet{shopMoney{amount currencyCode}} displayFinancialStatus cancelledAt`.
+`id name phone shippingAddress{phone} billingAddress{phone} customer{defaultPhoneNumber{phoneNumber}} paymentGatewayNames totalOutstandingSet{shopMoney{amount currencyCode}} displayFinancialStatus cancelledAt`
+(PR #7; `Customer.phone` is deprecated in 2026-10). The worker gets the Admin token from `shop_tokens.access_token()`,
+which refreshes the 1-hour expiring offline token.
 Mark paid with `orderMarkAsPaid(input:{id})` only if `displayFinancialStatus` is `PENDING` or `PARTIALLY_PAID`.
 Order metafields: `ar2p_checkout.charge_id`, `ar2p_checkout.numref`. Tag on payment: `codi-pagado`.
 

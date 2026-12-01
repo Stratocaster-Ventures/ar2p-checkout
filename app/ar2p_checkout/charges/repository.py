@@ -15,6 +15,7 @@ import os
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from enum import StrEnum
 from typing import Any, NamedTuple
 
 import boto3
@@ -25,6 +26,9 @@ from ar2p_checkout.charges.fsm import Charge, ChargeError, Claim, Decision, Even
 
 NUM_REF_MOD = 10**7
 SETTLE_LEASE = timedelta(seconds=60)
+# Longer than the Pey client's whole create deadline (20 s) plus a Lambda timeout, so a live push is never
+# mistaken for a dead one (ADR 008).
+PUSH_LEASE = timedelta(seconds=90)
 _DATES = {"created_at", "requested_at", "expires_at", "paid_at", "settled_at"}
 
 
@@ -34,6 +38,14 @@ class ConcurrentUpdate(ChargeError):
 
 class ChargeNotFound(ChargeError):
     pass
+
+
+class PushClaim(StrEnum):
+    """Result of `claim_push` (ADR 008)."""
+
+    GO = "GO"  # this worker may call POST /codi/pn for the charge's current attempt
+    IN_FLIGHT = "IN_FLIGHT"  # another worker is pushing right now: retry later
+    UNCERTAIN = "UNCERTAIN"  # an earlier push of this attempt never recorded its outcome: never push again
 
 
 class Applied(NamedTuple):
@@ -303,6 +315,70 @@ class ChargeRepository:
             Event.ORDER_ALREADY_CLOSED if decision is Decision.NEEDS_ATTENTION else Event.ORDER_MARKED_PAID
         )
         return self.apply(charge_id, event, now).charge
+
+    def claim_push(self, charge: Charge, now: datetime) -> PushClaim:
+        """Record the intent to push `charge.attempt` before calling Pey, with a lease (ADR 008).
+
+        `pushAttempt` is the attempt number a worker started pushing. A clean 429/503 bumps `attempt`, so the
+        next attempt claims afresh. The same attempt claimed again after the lease means a worker died between
+        Pey and our write: the push may exist, so the answer is UNCERTAIN, never a second push.
+        """
+        until = int((_utc(now) + PUSH_LEASE).timestamp())
+        try:
+            self._charges.update_item(
+                Key={"chargeId": charge.charge_id},
+                UpdateExpression="SET pushAttempt = :a, pushLeaseUntil = :until",
+                ConditionExpression=(
+                    "#state = :created AND #version = :v AND "
+                    "(attribute_not_exists(pushAttempt) OR pushAttempt < :a)"
+                ),
+                ExpressionAttributeNames={"#state": "state", "#version": "version"},
+                ExpressionAttributeValues={
+                    ":a": charge.attempt,
+                    ":until": until,
+                    ":created": State.CREATED.value,
+                    ":v": charge.version,
+                },
+                ReturnValuesOnConditionCheckFailure="ALL_OLD",
+            )
+        except ClientError as e:
+            if not _is_conditional_failure(e):
+                raise
+            old = e.response.get("Item") or {}
+            if old.get("state", {}).get("S") != State.CREATED.value or str(
+                old.get("version", {}).get("N")
+            ) != str(charge.version):
+                raise ConcurrentUpdate(charge.charge_id) from e
+            lease = int(old.get("pushLeaseUntil", {}).get("N", "0"))
+            return PushClaim.IN_FLIGHT if lease >= int(_utc(now).timestamp()) else PushClaim.UNCERTAIN
+        return PushClaim.GO
+
+    def push_in_flight(self, charge_id: str, now: datetime) -> bool:
+        """True while a worker's push-intent lease on this charge is live (ADR 008)."""
+        item = self._charges.get_item(Key={"chargeId": charge_id}, ConsistentRead=True).get("Item") or {}
+        return int(item.get("pushLeaseUntil", 0)) >= int(_utc(now).timestamp())
+
+    def by_txn(self, transaction_id: str) -> Charge | None:
+        """The charge holding a Pey `transactionId` (GSI `byTxn`, eventually consistent)."""
+        out = self._charges.query(
+            IndexName="byTxn",
+            KeyConditionExpression="peyTransactionId = :t",
+            ExpressionAttributeValues={":t": transaction_id},
+            Limit=1,
+        )
+        items = out.get("Items", [])
+        return self.get(str(items[0]["chargeId"])) if items else None
+
+    def due(self, state: State, before: datetime, limit: int = 100) -> list[Charge]:
+        """Charges in `state` whose `expiresAt` is before `before` (sparse GSI `byStateDue`, oldest first)."""
+        out = self._charges.query(
+            IndexName="byStateDue",
+            KeyConditionExpression="#s = :s AND expiresAt < :t",
+            ExpressionAttributeNames={"#s": "state"},
+            ExpressionAttributeValues={":s": state.value, ":t": _utc(before).isoformat()},
+            Limit=limit,
+        )
+        return [_from_item(i) for i in out.get("Items", [])]
 
     def next_num_ref(self, shop: str) -> int:
         """Per-shop numRef: atomic counter `Shops.numRefSeq`, mod 10^7, never 0 (§6). The shop must exist."""

@@ -20,6 +20,12 @@ dev = [
   "respx>=0.21",
   "moto[dynamodb,sqs]>=5",
 ]
+# Q-AR2P-DEP: `ar2p` is private and unreleased. Locally `vendor/ar2p` is a gitignored symlink to an `ar2p`
+# checkout (`make ar2p-link`); CI has no access, so this group is opt-in (ADR 007).
+ar2p = ["ar2p"]
+
+[tool.uv.sources]
+ar2p = { path = "vendor/ar2p", editable = true }
 
 [tool.ruff]
 line-length = 110
@@ -43,6 +49,11 @@ mypy_path = "app"
 
 [[tool.mypy.overrides]]
 module = ["boto3", "boto3.*", "botocore", "botocore.*"]
+ignore_missing_imports = true
+
+# Q-AR2P-DEP: resolved and fully typed locally (`vendor/ar2p`); absent in CI, where it types as Any (ADR 007).
+[[tool.mypy.overrides]]
+module = ["ar2p", "ar2p.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

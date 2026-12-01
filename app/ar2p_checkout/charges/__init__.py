@@ -19,7 +19,13 @@ from ar2p_checkout.charges.fsm import (
     transition,
     ucp_status,
 )
-from ar2p_checkout.charges.repository import Applied, ChargeNotFound, ChargeRepository, ConcurrentUpdate
+from ar2p_checkout.charges.repository import (
+    Applied,
+    ChargeNotFound,
+    ChargeRepository,
+    ConcurrentUpdate,
+    PushClaim,
+)
 
 __all__ = [
     "Applied",
@@ -33,6 +39,7 @@ __all__ = [
     "Event",
     "ForbiddenTransition",
     "OrderStatus",
+    "PushClaim",
     "ResendNotAllowed",
     "State",
     "TooEarly",
