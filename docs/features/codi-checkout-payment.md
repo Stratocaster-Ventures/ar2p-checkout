@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | in PR #7: worker, Pey webhooks, expiry timer and sweeper, Shopify GraphQL calls. On top of webhook intake (PR #1), charge FSM (PR #3), tables (PR #4) and install/token refresh (PR #6). Not built yet: steps 3, 4's note/tag, 6, and resend. |
+| **Status** | shipped (PR #7, 2026-12-01): worker, Pey webhooks, expiry timer and sweeper, Shopify GraphQL calls. On top of webhook intake (PR #1), charge FSM (PR #3), tables (PR #4) and install/token refresh (PR #6). Not built yet: steps 3, 4's note/tag, 6, and resend. |
 | **Code** | `app/ar2p_checkout/{payment,worker,pey_webhooks,shops,shopify_admin}.py`; Admin tokens through `shop_tokens.access_token()` |
 | **Related** | [architecture.md §4.1, §5, §6](../architecture.md); [ADR 002](../adr/002-each-merchant-uses-its-own-pey-key.md), [005](../adr/005-uncertain-push-needs-attention.md), [007](../adr/007-ar2p-local-path-dependency.md), [008](../adr/008-push-intent-lease.md); US-10 to US-15, US-30; Q-SHOP-MANUAL, Q-SHOP-MARKPAID-TWICE, Q-PEY-PENDING, Q-PEY-RETRY, Q-PEY-EXPIRY, Q-PEY-WHID, C-PHONE, Q-STUCK-CREATED |
 

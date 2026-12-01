@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | in PR #8. No `cancel` route yet. Live check of RECEIPT terms: steps in [S04](../spikes/S04-draft-orders.md). |
+| **Status** | shipped (PR #8, 2026-12-01). No `cancel` route yet. Live check of RECEIPT terms: steps in [S04](../spikes/S04-draft-orders.md). |
 | **Code** | `app/ar2p_checkout/ucp/` (`api`, `auth`, `catalog`, `checkouts`, `store`, `admin`); `infra/ar2p_checkout_infra/ucp_api.py` |
 | **Related** | [architecture.md §4.2](../architecture.md); [reference/shopify.md §5, §6](../reference/shopify.md#5-draft-orders-agent-path); [ADR 005](../adr/005-uncertain-push-needs-attention.md), [008](../adr/008-push-intent-lease.md), [009](../adr/009-agent-orders-complete-with-receipt-terms.md); [codi-checkout-payment](codi-checkout-payment.md); US-16; Q-UCP-* |
 

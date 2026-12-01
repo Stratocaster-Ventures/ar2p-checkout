@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | in PR #3 (`feat/charge-fsm`). Not called by any handler yet. |
+| **Status** | shipped (PR #3, 2026-12-01); called by the worker (PR #7) and the UCP endpoint (PR #8). |
 | **Code** | `app/ar2p_checkout/charges/fsm.py` (pure), `repository.py` (boto3), `README.md` (full API) |
 | **Related** | [architecture.md §5](../architecture.md#5-charge-state-machine), §7; [ADR 005](../adr/005-uncertain-push-needs-attention.md); US-11 to US-15, US-30; Q-LATE-PAID; [data-infra.md](data-infra.md) |
 

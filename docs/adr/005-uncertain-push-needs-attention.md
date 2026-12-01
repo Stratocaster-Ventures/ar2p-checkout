@@ -1,6 +1,6 @@
 # 005: An uncertain push outcome goes to NEEDS_ATTENTION, never a blind resend
 
-Status: proposed, in PR #3 (Nov 30, 2026)
+Status: accepted (Dec 1, 2026, PR #3)
 
 ## Context
 

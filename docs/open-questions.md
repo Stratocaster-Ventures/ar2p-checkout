@@ -12,6 +12,9 @@ answered, so nothing blocks. "J" = Jose, "A" = coding agent. IDs match the plann
 | Q-SHOP-MANUAL | Can the app create or verify a manual payment method by API? Do dev stores accept test orders with a manual method, and is `paymentGatewayNames` exactly our method name? | Spike S3 (`docs/spikes/S02-S04-steps.md`) | The merchant adds it by hand; onboarding detects it from the first order |
 | Q-SHOP-MARKPAID-TWICE | What does a second `orderMarkAsPaid` on a paid order return (userError or no-op)? | Spike S3 step 5 | Re-read `displayFinancialStatus` first and skip if `PAID`; the order record's `settledBy` claim already prevents a second call |
 | Q-SHOP-MULTIAPP-HMAC | One app instance per pilot means one client secret per app, but a delivery doesn't say which app sent it. Per-app route (`/shopify/webhooks/{clientId}`) or try each secret? | A, when the first pilot app exists | One secret, one route (PR #1). Leaning per-app route: trying N secrets weakens the 401 signal |
+| Q-UNINSTALL-SKEW | Uninstall + reinstall inside 60 s: the late `app/uninstalled` (its `X-Shopify-Triggered-At` within the 60 s skew of the new `installedAt`) would wipe the new tokens. Real risk? | S02 live steps | 60 s tolerance; the merchant reopening the app re-exchanges, but the Pey key would need re-entering |
+| Q-CLIENT-ID-CONFIG | The client id comes from CDK context `shopifyClientId`. With one app instance per pilot (Q-SHOP-MULTIAPP-HMAC) it must become a map keyed by `Shops.clientId`. | A, when the first pilot app exists | One app, one context value |
+| Q-EXCHANGE-429 | `shopifyapp` sleeps `Retry-After` on a 429 inside the request; a long value hits the 10 s Lambda timeout. | Observe after deploy | Accept; the merchant reloads |
 | Q-SHOP-WEBHOOK-VERSIONING | shopify.dev's webhook pages aren't versioned, so headers and HMAC were checked on the current page, not a 2026-10 snapshot. `shopifyapp` 1.1.0 also accepts unprefixed `shopify-hmac-sha256` / `shopify-shop-domain` headers the docs don't mention. | Re-check in S2 with a real delivery | Lowercase headers, `verify_webhook_req`, dedupe on `X-Shopify-Webhook-Id` |
 | Q-SHOP-MARKPAID-PERM | Does `write_orders` give the app the `mark_orders_as_paid` permission `orderMarkAsPaid` needs? | Spike S3 | Assume yes; fail loudly in the self-test if not |
 | Q-PCD | Is protected customer data Level 2 (phone, name) approval needed for a custom-distribution app, and how long does it take? | Dev Dashboard | Request it Dec 3; read the phone from the order |
@@ -83,6 +86,12 @@ Places where the planning docs and PR code (or two docs) disagree. Ported as-is,
 ## Answered
 
 Planning-pack history: Q-NAME and Q-NS were decided Nov 30; see [ADR 003](adr/003-names-and-namespace.md).
+
+Answered by the code (Dec 1, 2026):
+
+| ID | Question | Answer |
+|----|----------|--------|
+| Q-UNINSTALLED-WEBHOOKS | Who ignores webhooks for an uninstalled shop? | `app/uninstalled` removes the tokens and Pey secrets (PR #6). The worker ignores `orders/create` for a non-`ACTIVE` shop and sends a paid charge it can no longer settle to `NEEDS_ATTENTION`; Pey webhooks fail verification (no secret, 401); the UCP endpoint answers non-`ACTIVE` shops as unknown (PR #7, #8). Pending charges aren't cancelled locally yet (worker `app/uninstalled` handling is planned). |
 
 Answered offline by spike S04 (PR #8); the live check is pending ([S04](spikes/S04-draft-orders.md) "Manual steps"):
 

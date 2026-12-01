@@ -1,6 +1,6 @@
 # 004: Dedupe Shopify webhooks by `X-Shopify-Webhook-Id` with a lease
 
-Status: proposed, in PR #1 (Nov 30, 2026)
+Status: accepted (Dec 1, 2026, PR #1)
 
 ## Context
 
