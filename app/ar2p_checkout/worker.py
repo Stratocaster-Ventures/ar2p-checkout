@@ -23,7 +23,7 @@ from pydantic import SecretStr
 
 from ar2p.pey import PeyClient
 from ar2p.pey.client import LIVE_BASE_URL
-from ar2p_checkout import payment
+from ar2p_checkout import payment, shop_tokens
 from ar2p_checkout.charges import Charge, ChargeRepository
 from ar2p_checkout.charges.fsm import EXPIRY_GRACE
 from ar2p_checkout.shopify_admin import ShopifyAdmin
@@ -51,10 +51,11 @@ def pey_client(shop: Shop) -> PeyClient:
 def shopify_token(shop: Shop) -> SecretStr:
     """The shop's Admin API token: the one place the worker reads it.
 
-    shortcut: reads the stored `accessToken`, which expires after 1 h (apps created on or after Dec 1, 2026);
-    switch to `shop_tokens.access_token()` (refreshes it) once PR #6 merges.
+    Expiring offline tokens live 1 h (apps created on or after Dec 1, 2026), so this refreshes and stores the
+    rotation when needed. Raises `ShopNotActiveError` if the shop was uninstalled (tokens wiped) or its
+    refresh token is dead; the job is retried and, once the row says UNINSTALLED, payment.py stops asking.
     """
-    return shop.secret("accessToken")
+    return SecretStr(shop_tokens.access_token(shop.shop, shop_tokens.shopify_app()))
 
 
 def _schedule_expiry(charge: Charge) -> None:

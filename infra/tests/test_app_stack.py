@@ -101,7 +101,7 @@ def test_pitr_and_retain_on_prod_only(dev: Template, prod: Template) -> None:
             assert replica["PointInTimeRecoverySpecification"] == {"PointInTimeRecoveryEnabled": on}
 
 
-def test_secrets_key_only_named_roles_decrypt_their_attributes(dev: Template, prod: Template) -> None:
+def test_secrets_key_grants_each_role_only_its_attributes(dev: Template, prod: Template) -> None:
     dev.has_resource_properties("AWS::KMS::Alias", {"AliasName": "alias/ar2p-checkout-dev-secrets"})
     for template, policy in ((prod, "Retain"), (dev, "Delete")):
         (key,) = template.find_resources("AWS::KMS::Key").values()
@@ -111,16 +111,36 @@ def test_secrets_key_only_named_roles_decrypt_their_attributes(dev: Template, pr
         # Root only administers the key; crypto ops need an explicit key-policy grant per Lambda.
         crypto = {"kms:*", "kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey", "kms:GenerateDataKey*"}
         assert not crypto & set(admin["Action"])
-        attrs = {}
+        roles = {
+            _role_logical_id(template, prefix): name
+            for prefix, name in (
+                ("AppHomeFunction", "AppHome"),
+                ("WorkerServiceRole", "Worker"),
+                ("PeyWebhooksServiceRole", "PeyWebhooks"),
+            )
+        }
+        grants: dict[tuple[str, str], list[str]] = {}
         for stmt in users:
-            assert stmt["Action"] == "kms:Decrypt"
-            role = stmt["Principal"]["AWS"]["Fn::GetAtt"][0]
+            role = roles[stmt["Principal"]["AWS"]["Fn::GetAtt"][0]]
             cond = stmt["Condition"]
-            attrs[role.rstrip("0123456789ABCDEF")] = cond["StringEquals"]["kms:EncryptionContext:attr"]
-            assert cond["ForAllValues:StringEquals"]["kms:EncryptionContextKeys"] == ["shop", "attr"]
-        assert attrs == {
-            "WorkerServiceRole": ["peyApiKey", "accessToken"],
-            "PeyWebhooksServiceRole": ["peyWebhookSecret"],
+            # Exactly the {shop, attr} context, both keys present (ForAllValues alone passes on an empty one).
+            assert cond["ForAllValues:StringEquals"] == {"kms:EncryptionContextKeys": ["shop", "attr"]}
+            assert cond["Null"] == {
+                "kms:EncryptionContext:shop": "false",
+                "kms:EncryptionContext:attr": "false",
+            }
+            assert set(cond) == {"ForAllValues:StringEquals", "Null", "StringEquals"}
+            for action in _as_list(stmt["Action"]):
+                assert (role, action) not in grants
+                grants[(role, action)] = cond["StringEquals"]["kms:EncryptionContext:attr"]
+        # Least privilege: who may encrypt or decrypt which secret attribute.
+        assert grants == {
+            ("AppHome", "kms:Encrypt"): ["accessToken", "refreshToken"],
+            ("AppHome", "kms:Decrypt"): ["accessToken", "refreshToken"],
+            # refreshToken + Encrypt: shop_tokens.access_token() refreshes the 1-hour token and stores it.
+            ("Worker", "kms:Decrypt"): ["peyApiKey", "accessToken", "refreshToken"],
+            ("Worker", "kms:Encrypt"): ["accessToken", "refreshToken"],
+            ("PeyWebhooks", "kms:Decrypt"): ["peyWebhookSecret"],
         }
         # No identity policy grants KMS: the key policy is the only door.
         kms = [
@@ -268,6 +288,11 @@ def test_worker_consumes_jobs_with_partial_batch_failures(dev: Template) -> None
                         "POWERTOOLS_SERVICE_NAME": "worker",
                         "POWERTOOLS_METRICS_NAMESPACE": "AR2PCheckout/dev",
                         "PEY_MAX_LIVE_AMOUNT": "0.01",
+                        # shop_tokens.access_token() (token refresh) reads these.
+                        "SHOPS_TABLE_NAME": Match.any_value(),
+                        "SECRETS_KEY_ID": Match.any_value(),
+                        "SHOPIFY_CLIENT_SECRET_NAME": Match.any_value(),
+                        "SHOPIFY_CLIENT_ID": Match.any_value(),
                     }
                 )
             },
@@ -296,3 +321,38 @@ def test_pey_webhook_route(dev: Template, prod: Template) -> None:
         "AWS::Lambda::Function",
         {"Handler": "ar2p_checkout.pey_webhooks.handler", "ReservedConcurrentExecutions": 10},
     )
+
+
+def test_app_home_routes_and_least_privilege(dev: Template) -> None:
+    for route in ("GET /app", "GET /app/{proxy+}", "GET /auth/patch-id-token"):
+        dev.has_resource_properties("AWS::ApiGatewayV2::Route", {"RouteKey": route})
+    dev.has_resource_properties(
+        "AWS::Lambda::Function",
+        {"Handler": "ar2p_checkout.app_home.handler", "Timeout": 10, "Runtime": "python3.12"},
+    )
+    role = _role_logical_id(dev, "AppHomeFunction")
+    (policy,) = [
+        p["Properties"]["PolicyDocument"]["Statement"]
+        for p in dev.find_resources("AWS::IAM::Policy").values()
+        if {"Ref": role} in p["Properties"]["Roles"]
+    ]
+    actions = sorted(a for stmt in policy for a in _as_list(stmt["Action"]))
+    assert actions == [
+        "dynamodb:GetItem",
+        "dynamodb:UpdateItem",
+        "secretsmanager:DescribeSecret",
+        "secretsmanager:GetSecretValue",
+    ]
+
+
+def test_webhooks_lambda_can_only_update_shops(dev: Template) -> None:
+    """app/uninstalled removes the secret attributes; it never reads or decrypts them."""
+    role = _role_logical_id(dev, "ShopifyWebhooksServiceRole")
+    statements = [
+        stmt
+        for p in dev.find_resources("AWS::IAM::Policy").values()
+        if {"Ref": role} in p["Properties"]["Roles"]
+        for stmt in p["Properties"]["PolicyDocument"]["Statement"]
+    ]
+    shops = [s for s in statements if "Shops" in json.dumps(s["Resource"])]
+    assert [s["Action"] for s in shops] == ["dynamodb:UpdateItem"]

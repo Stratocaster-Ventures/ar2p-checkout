@@ -235,9 +235,16 @@ def record_payment(
 def settle(deps: Deps, charge_id: str) -> None:
     """PAID → SETTLED via `orderMarkAsPaid` (at most once per order), or NEEDS_ATTENTION."""
     charge = deps.repo.get(charge_id)
-    admin = deps.admin_for(deps.shops.get(charge.shop))
+    shop = deps.shops.get(charge.shop)
+    # Uninstalled mid-flight (app/uninstalled wipes the tokens): the buyer paid but we can't mark the order.
+    # NEEDS_ATTENTION hands it to a human and ends the retries and sweeps (no DLQ storm).
+    admin = deps.admin_for(shop) if shop.status == "ACTIVE" else None
 
     def read_status(c: Charge) -> OrderStatus:
+        if admin is None:
+            logger.error("Paid charge of an uninstalled shop", extra={"event": "charge.shop_inactive",
+                         "chargeId": c.charge_id, "shop": c.shop, "status": shop.status})  # fmt: skip
+            return OrderStatus.CANCELLED  # never ours to mark paid now
         order = admin.order(c.order_id)
         if order is None or order.cancelled:
             return OrderStatus.CANCELLED
@@ -252,7 +259,12 @@ def settle(deps: Deps, charge_id: str) -> None:
         return OrderStatus.PAID if order.financial_status == "PAID" else OrderStatus.CANCELLED
 
     try:
-        after = deps.repo.settle(charge_id, deps.now(), read_status, lambda c: admin.mark_paid(c.order_id))
+        after = deps.repo.settle(
+            charge_id,
+            deps.now(),
+            read_status,
+            lambda c: admin.mark_paid(c.order_id),  # type: ignore[union-attr]
+        )
     except ConcurrentUpdate as e:
         raise RetryLater(str(e)) from None
     if after.state is State.SETTLED and charge.state is State.PAID:
@@ -274,7 +286,15 @@ def expiry_check(deps: Deps, charge_id: str) -> None:
     now = deps.now()
     if charge.expires_at is None or now < charge.expires_at + EXPIRY_GRACE:
         raise RetryLater(f"{charge_id}: expiry check before expires_at + 30 s")
-    pey = deps.pey_for(deps.shops.get(charge.shop))
+    shop = deps.shops.get(charge.shop)
+    if shop.status != "ACTIVE":
+        # Uninstalled mid-flight: the Pey key is gone, so no poll. EXPIRED (not terminal) stops the timer and
+        # the sweeper; a payment that still arrives moves it on (late payment edge).
+        applied = deps.repo.apply(charge_id, Event.EXPIRY_CONFIRMED, now, error="shop_uninstalled")
+        if applied.changed:
+            _log(applied.charge, "charge.expired", "Shop uninstalled; expired without a poll", "warning")
+        return
+    pey = deps.pey_for(shop)
     try:
         txn = pey.get_transaction(charge.pey_transaction_id)
     finally:
