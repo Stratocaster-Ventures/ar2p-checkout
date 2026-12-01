@@ -114,9 +114,12 @@ def _token_updates(shop: str, token: TokenExchangeAccessToken) -> tuple[list[str
     return sets, removes, values
 
 
-def save_install(shop: str, token: TokenExchangeAccessToken, client_id: str) -> None:
+def save_install(shop: str, token: TokenExchangeAccessToken, client_id: str, started_at: datetime) -> bool:
     """Upsert after a token exchange. Safe to run twice: `shopKey` and `createdAt` are set once, the token
-    fields are overwritten (last writer wins, and every exchanged token is valid until its own expiry)."""
+    fields are overwritten (last writer wins, and every exchanged token is valid until its own expiry).
+
+    Refused (returns False) if an uninstall newer than `started_at` (when this exchange began) has landed:
+    that token was revoked with the uninstall, and writing it would bring the shop back to ACTIVE."""
     sets, removes, values = _token_updates(shop, token)
     sets += [
         "#s = :active",
@@ -135,13 +138,21 @@ def save_install(shop: str, token: TokenExchangeAccessToken, client_id: str) -> 
             ":iso": {"S": datetime.now(UTC).isoformat()},
         }
     )
-    _ddb().update_item(
-        TableName=_table(),
-        Key={"shop": {"S": shop}},
-        UpdateExpression="SET " + ", ".join(sets) + (" REMOVE " + ", ".join(removes) if removes else ""),
-        ExpressionAttributeNames={"#s": "status"},
-        ExpressionAttributeValues=values,
-    )
+    values[":started"] = {"N": str(int(started_at.timestamp()))}
+    try:
+        _ddb().update_item(
+            TableName=_table(),
+            Key={"shop": {"S": shop}},
+            UpdateExpression="SET " + ", ".join(sets) + (" REMOVE " + ", ".join(removes) if removes else ""),
+            ConditionExpression="attribute_not_exists(uninstalledAt) OR uninstalledAt < :started",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues=values,
+        )
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            return False
+        raise
+    return True
 
 
 def mark_uninstalled(shop: str, triggered_at: datetime) -> bool:

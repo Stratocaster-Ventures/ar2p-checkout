@@ -17,6 +17,7 @@ from __future__ import annotations
 import html
 import os
 import re
+from datetime import UTC, datetime
 from functools import cache
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -126,6 +127,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     shop = shop_tokens.domain(str(result.shop))
     logger.append_keys(shop=shop)
     if not shop_tokens.has_fresh_token(shop_tokens.get(shop)):
+        started_at = datetime.now(UTC)
         with httpx.Client(timeout=5) as client:
             exchange = app.exchange_using_token_exchange(
                 "offline",
@@ -140,7 +142,11 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 extra={"event": "shop.token_exchange_failed", "code": exchange.log.code},
             )
             return _http(exchange.response)
-        shop_tokens.save_install(shop, exchange.access_token, os.environ["SHOPIFY_CLIENT_ID"])
+        client_id = os.environ["SHOPIFY_CLIENT_ID"]
+        if not shop_tokens.save_install(shop, exchange.access_token, client_id, started_at):
+            # An uninstall landed while we exchanged; the token is already revoked. A reload starts over.
+            logger.warning("Token from before an uninstall not stored", extra={"event": "shop.install_stale"})
+            return {"statusCode": 503, "headers": {}, "body": ""}
         logger.info(
             "Offline token stored",
             extra={"event": "shop.installed", "expiring": exchange.access_token.expires is not None},

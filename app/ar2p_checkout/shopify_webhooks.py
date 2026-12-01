@@ -223,6 +223,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             _release(table, key)
             return _response(500)
         logger.info("Shop uninstalled", extra={"event": "shop.uninstalled", "applied": applied})
+        # False = a late uninstall from a previous install: the worker leaves the reinstall's charges alone.
+        message["uninstallApplied"] = applied
 
     try:
         _sqs().send_message(QueueUrl=os.environ["JOBS_QUEUE_URL"], MessageBody=json.dumps(message))

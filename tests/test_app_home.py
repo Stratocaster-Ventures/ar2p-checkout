@@ -241,7 +241,7 @@ def test_reinstall_after_uninstall_reactivates_with_same_shop_key(aws: dict[str,
     respx.post(TOKEN_URL).mock(return_value=token_response())
     call(document(id_token(aws["secret"])))
     key = row(aws)["shopKey"]  # type: ignore[index]
-    assert shop_tokens.mark_uninstalled(SHOP, datetime.now(UTC) + timedelta(minutes=2))
+    assert shop_tokens.mark_uninstalled(SHOP, datetime.now(UTC) - timedelta(seconds=10))
 
     resp = call(document(id_token(aws["secret"])))
 
@@ -369,10 +369,10 @@ def test_logs_never_contain_tokens_or_secret(aws: dict[str, Any], caplog: pytest
 # --- shop_tokens.access_token: background refresh of the expiring offline token ---
 
 
-def _install(aws: dict[str, Any], *, expires_in: timedelta) -> None:
+def _install(aws: dict[str, Any], *, expires_in: timedelta, started_at: datetime | None = None) -> bool:
     from shopify_app import TokenExchangeAccessToken
 
-    shop_tokens.save_install(
+    return shop_tokens.save_install(
         SHOP,
         TokenExchangeAccessToken(
             shop="ar2p-dev",
@@ -385,7 +385,22 @@ def _install(aws: dict[str, Any], *, expires_in: timedelta) -> None:
             user=None,
         ),
         CLIENT_ID,
+        started_at or datetime.now(UTC),
     )
+
+
+def test_exchange_that_began_before_an_uninstall_is_not_stored(aws: dict[str, Any]) -> None:
+    """Exchange starts, uninstall lands, exchange returns: the revoked token must not revive the shop."""
+    assert _install(aws, expires_in=timedelta(hours=1), started_at=datetime.now(UTC) - timedelta(minutes=10))
+    began = datetime.now(UTC) - timedelta(seconds=30)
+    assert shop_tokens.mark_uninstalled(SHOP, datetime.now(UTC) - timedelta(seconds=5))
+
+    assert not _install(aws, expires_in=timedelta(hours=1), started_at=began)
+
+    item = row(aws)
+    assert item is not None
+    assert item["status"]["S"] == "UNINSTALLED"
+    assert "accessToken" not in item
 
 
 @respx.mock

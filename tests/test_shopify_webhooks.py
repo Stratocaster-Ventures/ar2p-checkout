@@ -378,7 +378,10 @@ def test_uninstall_twice_wipes_secrets_once_and_stays_uninstalled(aws: dict[str,
     # Kept, so a reinstall gets the same Pey webhook URL and settings.
     assert row["shopKey"]["S"] == "k" * 22
     assert row["manualMethodName"]["S"] == "Pagar con CoDi (pey)"
-    assert [m["topic"] for m in queued(aws)] == ["app/uninstalled", "app/uninstalled"]
+    assert [(m["topic"], m["uninstallApplied"]) for m in queued(aws)] == [
+        ("app/uninstalled", True),
+        ("app/uninstalled", True),
+    ]
 
 
 def test_late_uninstall_from_previous_install_keeps_reinstall_tokens(aws: dict[str, Any]) -> None:
@@ -392,6 +395,8 @@ def test_late_uninstall_from_previous_install_keeps_reinstall_tokens(aws: dict[s
     assert row is not None
     assert row["status"]["S"] == "ACTIVE"
     assert row["accessToken"]["B"] == b"encrypted-access"
+    # Still queued, flagged so the worker leaves the reinstall's charges alone.
+    assert [m["uninstallApplied"] for m in queued(aws)] == [False]
 
 
 def test_uninstall_for_unknown_shop_creates_no_row(aws: dict[str, Any]) -> None:

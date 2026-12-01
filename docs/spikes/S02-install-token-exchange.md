@@ -40,7 +40,7 @@ the right CSP, and forget the shop on `app/uninstalled`? Does `2026-10` hand out
 4. **Reinstall guard**: the uninstall applies only if `installedAt ≤ X-Shopify-Triggered-At + 60 s`, so a late
    uninstall from a previous install can't wipe a reinstall's tokens. 60 s absorbs clock skew; an uninstall and
    reinstall within the same minute is the remaining gap (Q-UNINSTALL-SKEW).
-5. **Background refresh** (`shops.access_token`) refreshes with the stored refresh token when the access token is
+5. **Background refresh** (`shop_tokens.access_token`) refreshes with the stored refresh token when the access token is
    within 5 minutes of expiry, and writes the rotation only while the shop is still `ACTIVE`.
 
 ## Manual steps for Jose (not run)
