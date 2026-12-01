@@ -279,6 +279,7 @@ def test_resend_supersedes_and_moves_head(repo: ChargeRepository) -> None:
         repo.resend(c.charge_id, "01CHARGE2", T0 + timedelta(seconds=59))
     new = repo.resend(c.charge_id, "01CHARGE2", T0 + timedelta(seconds=60))
     assert new.state is State.CREATED
+    assert new.num_ref is not None and repo.get("01CHARGE2").num_ref == new.num_ref  # Pey needs a numRef
     old = repo.get(c.charge_id)
     assert (old.state, old.superseded_by) == (State.SUPERSEDED, "01CHARGE2")
     assert repo.head(SHOP, "1001") == new
@@ -330,3 +331,13 @@ def test_table_names_from_env(moto_repo: ChargeRepository, monkeypatch: pytest.M
     r = ChargeRepository()
     r.create(new_charge())
     assert r.get("01CHARGE1").state is State.CREATED
+
+
+def test_push_in_flight_ends_when_the_attempt_is_rejected(repo: ChargeRepository) -> None:
+    """A clean 429 bumps `attempt`: the old push intent is over even while its lease runs (ADR 008)."""
+    c = repo.create(new_charge())
+    assert not repo.push_in_flight(c.charge_id, T0)
+    repo.claim_push(c, T0)
+    assert repo.push_in_flight(c.charge_id, T0)
+    repo.apply(c.charge_id, Event.PUSH_RETRYABLE, T0)
+    assert not repo.push_in_flight(c.charge_id, T0 + timedelta(seconds=1))
