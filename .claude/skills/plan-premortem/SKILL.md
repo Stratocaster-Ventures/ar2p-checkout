@@ -20,7 +20,7 @@ the input (a plan), the framing (failure stories) and the output.
 
 ## When to Use
 
-- A plan or spec exists (`docs/plans/`, `docs/specs/`) and execution (`ship-loop`,
+- A plan or spec exists (a PR description, `docs/features/`, `docs/adr/`) and execution (`ship-loop`,
   `superpowers:executing-plans`) has not started.
 - The plan touches money, Pey calls, webhooks, mandates, Shopify order state, IAM, or data other components read.
 
@@ -73,7 +73,7 @@ Output, in this order:
    or no for each, and the plan task that does it); evidence as file:line in
    today's code or docs.
 3. Completeness gaps per the PRA sweep and docs/conventions/definition-of-done.md:
-   tests (unit/contract/idempotency), logging & PII, OPEN_QUESTIONS, docs, alarms,
+   tests (unit/contract/idempotency), logging & PII, open questions, docs, alarms,
    cdk diff, rollback. Mark each owed / covered by task N / not applicable.
 4. Plan edits, ranked Must / Should / Nice, each written as a change to a specific
    task ("Task 3: look up chargeId via GET /transaction/api-key before retrying at

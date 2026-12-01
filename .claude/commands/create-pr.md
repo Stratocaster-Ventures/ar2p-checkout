@@ -9,7 +9,7 @@ Creates or updates a PR from the current branch to `main` (or the parent branch 
 
 2. **Gather context** (in parallel):
    - `git status`, `git log main..HEAD --oneline`, `git diff main...HEAD --stat`, `git diff main...HEAD`
-   - The spec/plan the branch implements (`docs/specs/`, `docs/plans/`, `docs/decisions/`).
+   - The spec/plan the branch implements (`docs/features/`, `docs/adr/`, `docs/user-stories.md`).
 
 3. **Preconditions.** Uncommitted changes → ask to commit. Nothing ahead of main → nothing to PR. Then, with exit
    codes (see `worktree-verify`):

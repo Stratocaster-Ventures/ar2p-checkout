@@ -1,0 +1,58 @@
+# Thank-you / Order status block
+
+| | |
+|---|---|
+| **Status** | planned |
+| **Code** | planned: `extensions/thank-you-codi/` (Preact, Shopify-hosted); `app/ar2p_checkout/ext_api.py` |
+| **Related** | [reference/shopify.md §3](../reference/shopify.md#3-routes); [codi-checkout-payment.md](codi-checkout-payment.md); US-10 to US-15 |
+
+The buyer sees the CoDi request's live state right after placing the order: confirm a phone, "Revisa tu celular"
+with a countdown, resend, QR (P1), and "Pagado ✓".
+
+## Behavior
+
+- Targets: `purchase.thank-you.block.render` (the order may not exist yet; the id comes from
+  `OrderConfirmationApi`) and `customer-account.order-status.block.render` (later visits).
+- API version `2026-10`, Preact + Polaris checkout web components. Capability `network_access = true`, requested in
+  Dev Dashboard → App → Settings → Access requests (auto-approved per the docs).
+- Calls `GET /ext/charges`, `POST /ext/charges`, `POST /ext/charges/{id}/resend`, `POST /ext/charges/{id}/qr` with
+  the extension session token as a Bearer header. The backend answers with `Access-Control-Allow-Origin: *`.
+- The backend verifies the token with `verify_checkout_ui_ext_req` and trusts only its claims (`dest` = shop). The
+  order id in the body is untrusted, so the backend enforces, or nobody could stop strangers triggering pushes:
+  - the order belongs to `dest`;
+  - it was created < 60 min ago;
+  - it uses the CoDi gateway and is unpaid;
+  - ≤ 3 sends per order;
+  - the phone can change only on the first send or after an expiry.
+- While the order isn't found yet, poll every 2 s for up to 30 s. While open, the status call may poll Pey at most
+  once per 5 s per charge.
+
+**UI states.** Spanish copy, short and clear, matching the Banxico wording: say plainly it's a payment request, who
+requests it, and the exact amount.
+
+| State | Copy |
+|-------|------|
+| Needs phone | **Paga con CoDi** · "Te enviaremos una solicitud de pago CoDi de **{Tienda}** por **${total}**." Field: "Celular registrado en CoDi (10 dígitos)" · Button **Enviar solicitud** |
+| Requested | **Revisa tu celular** · "Abre tu app bancaria y autoriza la solicitud de pago CoDi de **{Tienda}** por **${total}**." · Countdown "Vence en 5:42" · Link "¿No te llegó? Reenviar" (after 60 s) · Link "Pagar con QR" (desktop, P1) |
+| Paid | **Pagado ✓** · "Recibimos tu pago CoDi. Folio {codiId-last6}." |
+| Expired | **La solicitud venció** · "No se realizó ningún cargo." · Button **Reenviar solicitud** |
+| Failed | "No pudimos enviar la solicitud CoDi. Verifica tu número o activa CoDi en tu app bancaria." |
+| Help (collapsible) | "¿Qué es CoDi? Pagos digitales de Banco de México, sin comisión, desde tu app bancaria." |
+
+**QR (P1):** `POST /codi/qr` with the exact amount and `expiration` 600, then render `qrString`. If checkout UI
+components `2026-10` have no QR component, render a PNG (`generateImage: true`, or our own endpoint) with `Image`.
+
+## Edge cases
+
+| Case | What happens |
+|------|--------------|
+| Order id for another shop, or > 60 min old, or already paid | Refused, no push |
+| Fourth send | Refused |
+| Resend before 60 s on `REQUESTED` | Refused (FSM cooldown) |
+| Buyer changes the phone mid-request | Allowed only after an expiry |
+| Extension loads before the order exists | Polls 2 s × 30 s, then shows a fallback |
+
+## Tests
+
+Planned: session-token verification (valid, wrong `dest`, expired); each server-side limit; resend cooldown; CORS
+header; extension UI states (vitest) with screenshots in the PR.
