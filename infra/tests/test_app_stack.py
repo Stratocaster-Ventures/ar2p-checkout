@@ -1,3 +1,4 @@
+import json
 from typing import Any
 
 import aws_cdk as cdk
@@ -27,59 +28,192 @@ def _as_list(v: Any) -> list[Any]:
     return v if isinstance(v, list) else [v]
 
 
+def _identity_statements(template: Template) -> list[dict[str, Any]]:
+    """Statements of every identity policy: inline, managed, and inline on roles."""
+    docs = [p["Properties"]["PolicyDocument"] for p in template.find_resources("AWS::IAM::Policy").values()]
+    docs += [
+        p["Properties"]["PolicyDocument"] for p in template.find_resources("AWS::IAM::ManagedPolicy").values()
+    ]
+    for role in template.find_resources("AWS::IAM::Role").values():
+        docs += [p["PolicyDocument"] for p in role["Properties"].get("Policies", [])]
+    return [stmt for doc in docs for stmt in doc["Statement"]]
+
+
 def test_no_iam_wildcards(dev: Template, prod: Template) -> None:
+    # Resource policies (KMS key policy, SQS/SNS SSL-only denies) are exempt: AWS requires `Resource: "*"`.
     for template in (dev, prod):
-        for policy in template.find_resources("AWS::IAM::Policy").values():
-            for stmt in policy["Properties"]["PolicyDocument"]["Statement"]:
-                for action in _as_list(stmt["Action"]):
-                    assert action != "*" and not action.endswith(":*"), action
-                for resource in _as_list(stmt["Resource"]):
-                    assert resource != "*", stmt
+        statements = _identity_statements(template)
+        assert statements
+        for stmt in statements:
+            for action in _as_list(stmt["Action"]):
+                assert "*" not in action, action
+            for resource in _as_list(stmt["Resource"]):
+                assert resource != "*", stmt
 
 
-def test_events_table_on_demand_with_ttl(dev: Template) -> None:
-    dev.has_resource_properties(
-        "AWS::DynamoDB::GlobalTable",
-        {
-            "KeySchema": [{"AttributeName": "eventKey", "KeyType": "HASH"}],
-            "BillingMode": "PAY_PER_REQUEST",
-            "TimeToLiveSpecification": {"AttributeName": "ttl", "Enabled": True},
-        },
-    )
+def _table(template: Template, logical_prefix: str) -> dict[str, Any]:
+    tables = template.find_resources("AWS::DynamoDB::GlobalTable")
+    (table,) = [v for k, v in tables.items() if k.startswith(logical_prefix)]
+    return dict(table)
+
+
+def _keys(key_schema: list[dict[str, str]]) -> tuple[str, ...]:
+    return tuple(k["AttributeName"] for k in sorted(key_schema, key=lambda k: k["KeyType"]))  # HASH < RANGE
+
+
+@pytest.mark.parametrize(
+    ("logical", "pk", "gsis", "ttl"),
+    [
+        ("Events", "eventKey", {}, "ttl"),
+        ("Shops", "shop", {"byShopKey": ("shopKey",)}, None),
+        # Names must match the charge FSM's repository (ar2p-checkout PR #3).
+        (
+            "Charges",
+            "chargeId",
+            {
+                "byOrder": ("orderKey", "createdAt"),
+                "byTxn": ("peyTransactionId",),
+                "byStateDue": ("state", "expiresAt"),
+            },
+            None,
+        ),
+        ("Checkouts", "checkoutId", {"byShop": ("shop",)}, "ttl"),
+    ],
+)
+def test_table_keys_and_gsis(
+    dev: Template, logical: str, pk: str, gsis: dict[str, tuple[str, ...]], ttl: str | None
+) -> None:
+    props = _table(dev, logical)["Properties"]
+    assert _keys(props["KeySchema"]) == (pk,)
+    assert props["BillingMode"] == "PAY_PER_REQUEST"
+    assert {g["IndexName"]: _keys(g["KeySchema"]) for g in props.get("GlobalSecondaryIndexes", [])} == gsis
+    assert all(a["AttributeType"] == "S" for a in props["AttributeDefinitions"])
+    assert props.get("TimeToLiveSpecification") == ({"AttributeName": ttl, "Enabled": True} if ttl else None)
 
 
 def test_pitr_and_retain_on_prod_only(dev: Template, prod: Template) -> None:
-    prod.has_resource(
-        "AWS::DynamoDB::GlobalTable",
+    for template, on, policy in ((prod, True, "Retain"), (dev, False, "Delete")):
+        tables = template.find_resources("AWS::DynamoDB::GlobalTable")
+        assert len(tables) == 4
+        for table in tables.values():
+            assert table["DeletionPolicy"] == policy
+            (replica,) = table["Properties"]["Replicas"]
+            assert replica["PointInTimeRecoverySpecification"] == {"PointInTimeRecoveryEnabled": on}
+
+
+def test_secrets_key_rotates_and_nobody_can_use_it_yet(dev: Template, prod: Template) -> None:
+    dev.has_resource_properties("AWS::KMS::Alias", {"AliasName": "alias/ar2p-checkout-dev-secrets"})
+    for template, policy in ((prod, "Retain"), (dev, "Delete")):
+        (key,) = template.find_resources("AWS::KMS::Key").values()
+        assert key["DeletionPolicy"] == policy
+        assert key["Properties"]["EnableKeyRotation"] is True
+        # Root only administers the key; crypto ops need an explicit key-policy grant per Lambda.
+        (stmt,) = key["Properties"]["KeyPolicy"]["Statement"]
+        crypto = {"kms:*", "kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey", "kms:GenerateDataKey*"}
+        assert not crypto & set(stmt["Action"])
+        # No identity policy mentions KMS yet.
+        kms = [
+            s
+            for s in _identity_statements(template)
+            if any(a.startswith("kms:") for a in _as_list(s["Action"]))
+        ]
+        assert not kms
+
+
+def _role_logical_id(template: Template, prefix: str) -> str:
+    (logical,) = [k for k in template.find_resources("AWS::IAM::Role") if k.startswith(prefix)]
+    return logical
+
+
+def test_scheduler_role_can_only_send_to_jobs_queue(dev: Template) -> None:
+    role = _role_logical_id(dev, "SchedulerRole")
+    statements = [
+        stmt
+        for policy in dev.find_resources("AWS::IAM::Policy").values()
+        if {"Ref": role} in policy["Properties"]["Roles"]
+        for stmt in policy["Properties"]["PolicyDocument"]["Statement"]
+    ]
+    (jobs,) = [k for k in dev.find_resources("AWS::SQS::Queue") if k.startswith("Jobs") and "Dlq" not in k]
+    assert statements == [
+        {"Action": "sqs:SendMessage", "Effect": "Allow", "Resource": {"Fn::GetAtt": [jobs, "Arn"]}}
+    ]
+    trust = dev.find_resources("AWS::IAM::Role")[role]["Properties"]["AssumeRolePolicyDocument"]["Statement"]
+    assert trust == [
         {
-            "DeletionPolicy": "Retain",
-            "Properties": Match.object_like(
-                {
-                    "Replicas": [
-                        Match.object_like(
-                            {"PointInTimeRecoverySpecification": {"PointInTimeRecoveryEnabled": True}}
-                        )
-                    ]
-                }
-            ),
-        },
-    )
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {"Service": "scheduler.amazonaws.com"},
+            "Condition": {"StringEquals": {"aws:SourceAccount": {"Ref": "AWS::AccountId"}}},
+        }
+    ]
+
+
+def test_schedule_writer_passes_only_the_scheduler_role(dev: Template) -> None:
+    role = _role_logical_id(dev, "SchedulerRole")
+    (policy,) = dev.find_resources("AWS::IAM::ManagedPolicy").values()
+    by_action = {
+        a: s for s in policy["Properties"]["PolicyDocument"]["Statement"] for a in _as_list(s["Action"])
+    }
+    assert set(by_action) == {
+        "iam:PassRole",
+        "scheduler:CreateSchedule",
+        "scheduler:GetSchedule",
+        "scheduler:DeleteSchedule",
+    }
+    assert by_action["iam:PassRole"]["Resource"] == {"Fn::GetAtt": [role, "Arn"]}
+    assert by_action["iam:PassRole"]["Condition"] == {
+        "StringEquals": {"iam:PassedToService": "scheduler.amazonaws.com"}
+    }
+    assert ":schedule/ar2p-checkout-dev/*" in json.dumps(by_action["scheduler:CreateSchedule"]["Resource"])
+
+
+def test_sweeper_enqueues_sweep_every_5_minutes(dev: Template) -> None:
+    dev.has_resource_properties("AWS::Scheduler::ScheduleGroup", {"Name": "ar2p-checkout-dev"})
     dev.has_resource_properties(
-        "AWS::DynamoDB::GlobalTable",
+        "AWS::Scheduler::Schedule",
         {
-            "Replicas": [
-                Match.object_like({"PointInTimeRecoverySpecification": {"PointInTimeRecoveryEnabled": False}})
-            ]
+            "GroupName": "ar2p-checkout-dev",
+            "ScheduleExpression": "rate(5 minutes)",
+            "Target": Match.object_like({"Input": '{"type":"SWEEP"}', "RoleArn": Match.any_value()}),
         },
     )
 
 
-def test_jobs_queue_has_dlq_and_alarm(dev: Template) -> None:
+def test_alarms_notify_alerts_topic(dev: Template, prod: Template) -> None:
+    for template in (dev, prod):
+        (topic,) = template.find_resources("AWS::SNS::Topic")
+        template.resource_count_is("AWS::SNS::Subscription", 0)  # Jose subscribes after deploy
+        alarms = template.find_resources("AWS::CloudWatch::Alarm").values()
+        assert len(alarms) == 2
+        for alarm in alarms:
+            assert alarm["Properties"]["AlarmActions"] == [{"Ref": topic}]
+    dev.has_resource_properties(
+        "AWS::CloudWatch::Alarm",
+        {
+            "Namespace": "AR2PCheckout/dev",
+            "MetricName": "ChargeNeedsAttention",
+            "Dimensions": [{"Name": "service", "Value": "worker"}],
+            "Statistic": "Sum",
+            "Threshold": 0,
+            "ComparisonOperator": "GreaterThanThreshold",
+        },
+    )
+
+
+def test_budget_on_prod_only(dev: Template, prod: Template) -> None:
+    dev.resource_count_is("AWS::Budgets::Budget", 0)
+    (policy,) = prod.find_resources("AWS::SNS::TopicPolicy")
+    prod.has_resource("AWS::Budgets::Budget", {"DependsOn": [policy]})
+    prod.has_resource_properties(
+        "AWS::Budgets::Budget", {"Budget": Match.object_like({"BudgetLimit": {"Amount": 20, "Unit": "USD"}})}
+    )
+
+
+def test_jobs_queue_has_dlq(dev: Template) -> None:
     dev.has_resource_properties(
         "AWS::SQS::Queue",
         {"RedrivePolicy": {"deadLetterTargetArn": Match.any_value(), "maxReceiveCount": 5}},
     )
-    dev.resource_count_is("AWS::CloudWatch::Alarm", 1)
 
 
 def test_webhook_lambda_shape(dev: Template, prod: Template) -> None:
