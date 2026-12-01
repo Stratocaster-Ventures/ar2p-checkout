@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Pey's published OpenAPI spec: example pagination tokens (nextToken), not credentials"
+paths = ['''^spec/pey-openapi\.json$''']

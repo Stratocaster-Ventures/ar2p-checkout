@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "enabledPlugins": {
+    "superpowers@claude-plugins-official": true,
+    "pr-review-toolkit@claude-plugins-official": true
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "w=0; if test -n \"${PEY_API_KEY:-}\"; then echo 'WARNING: PEY_API_KEY is set in this environment. Live Pey calls move real money. Never print it; unset it unless Jose said \"go live\".'; w=1; fi; if test \"${STAGE:-}\" = prod; then echo 'WARNING: STAGE=prod. The live-phone guard is off in prod. Do not run tests, scripts or deploys against prod without Jose.'; w=1; fi; test $w = 0 && echo 'ar2p safety: no live Pey key in env'; exit 0"
+          }
+        ]
+      }
+    ]
+  }
+}

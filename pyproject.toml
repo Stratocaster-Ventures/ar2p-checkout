@@ -1,0 +1,50 @@
+[project]
+name = "ar2p-checkout-workspace"
+version = "0.0.0"
+requires-python = ">=3.12,<3.13"
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["app", "infra"]
+
+[dependency-groups]
+dev = [
+  "ruff>=0.8",
+  "mypy>=1.13",
+  "pytest>=8",
+  "pytest-asyncio>=0.24",
+  "pytest-cov>=6",
+  "hypothesis>=6.100",
+  "respx>=0.21",
+  "moto[dynamodb,sqs]>=5",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF", "DTZ"]
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S105", "S106"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["ar2p", "ar2p_checkout", "ar2p_checkout_infra"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+packages = ["ar2p_checkout"]
+mypy_path = "app"
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "infra/tests"]
+pythonpath = ["app", "infra"]
+addopts = "-q --strict-markers"
+markers = ["live: hits the real Pey or Shopify API; never runs in CI (needs Jose's go)"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

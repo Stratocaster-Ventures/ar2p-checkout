@@ -1,0 +1,12 @@
+pre-commit:
+  parallel: true
+  commands:
+    secrets:
+      run: gitleaks git --pre-commit --staged --redact --no-banner
+    ruff:
+      glob: "*.py"
+      run: uv run --all-packages ruff check --fix {staged_files} && uv run --all-packages ruff format {staged_files}
+      stage_fixed: true
+    mypy:
+      glob: "app/**/*.py"
+      run: uv run --all-packages mypy

@@ -1,0 +1,21 @@
+# Local test doubles only. Nothing here can reach the real Pey API.
+services:
+  dynamodb:
+    image: amazon/dynamodb-local:2.5.4
+    command: ["-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb"]
+    ports: ["8000:8000"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://localhost:8000 || exit 1"]
+      interval: 2s
+      retries: 15
+
+  pey-mock:
+    image: stoplight/prism:5.12.0
+    command: ["mock", "-h", "0.0.0.0", "/spec/pey-openapi.json"]
+    volumes: ["./spec/pey-openapi.json:/spec/pey-openapi.json:ro"]
+    ports: ["4010:4010"]
+    healthcheck:
+      # Prism takes ~20 s to load the spec; any HTTP answer means it's serving.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4010/').then(()=>process.exit(0),()=>process.exit(1))"]
+      interval: 3s
+      retries: 20

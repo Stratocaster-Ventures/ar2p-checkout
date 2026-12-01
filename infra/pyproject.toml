@@ -1,0 +1,11 @@
+[project]
+name = "ar2p-checkout-infra"
+version = "0.0.0"
+requires-python = ">=3.12"
+dependencies = [
+  "aws-cdk-lib>=2.170",
+  "constructs>=10.4",
+]
+
+[tool.uv]
+package = false
