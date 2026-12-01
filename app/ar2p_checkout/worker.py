@@ -1,0 +1,145 @@
+"""SQS `jobs` consumer: every side effect of the checkout path (architecture §2).
+
+Message types: `SHOPIFY_WEBHOOK` (from the intake), `PEY_PAID` (from the Pey webhook Lambda), `EXPIRY_CHECK`
+(one-time schedule) and `SWEEP` (5-min schedule). A failed record is reported in `batchItemFailures`, so only
+it is retried; after 5 receives it goes to the DLQ (alarmed).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+from datetime import UTC, datetime
+from decimal import Decimal
+from functools import cache
+from typing import Any
+
+import boto3
+from aws_lambda_powertools import Logger, Metrics
+from aws_lambda_powertools.metrics import MetricUnit
+from botocore.config import Config
+from pydantic import SecretStr
+
+from ar2p.pey import PeyClient
+from ar2p.pey.client import LIVE_BASE_URL
+from ar2p_checkout import payment
+from ar2p_checkout.charges import Charge, ChargeRepository
+from ar2p_checkout.charges.fsm import EXPIRY_GRACE
+from ar2p_checkout.shopify_admin import ShopifyAdmin
+from ar2p_checkout.shops import Shop, ShopStore
+
+logger = Logger(service="worker")
+metrics = Metrics()  # namespace from POWERTOOLS_METRICS_NAMESPACE = AR2PCheckout/{stage}
+_AWS_CONFIG = Config(connect_timeout=2, read_timeout=5, retries={"max_attempts": 3, "mode": "standard"})
+
+
+def pey_client(shop: Shop) -> PeyClient:
+    """The shop's own key (ADR 002). Live only in prod; elsewhere the client's money guards hold."""
+    stage = os.environ["STAGE"]
+    test_phone = os.environ.get("CODI_TEST_PHONE")
+    return PeyClient(
+        shop.secret("peyApiKey"),
+        base_url=os.environ.get("PEY_BASE_URL", LIVE_BASE_URL),
+        live=stage == "prod",
+        stage=stage,
+        max_live_amount=Decimal(os.environ.get("PEY_MAX_LIVE_AMOUNT", "0.01")),
+        allowed_phones={test_phone} if test_phone and stage != "prod" else None,
+    )
+
+
+def shopify_token(shop: Shop) -> SecretStr:
+    """The shop's Admin API token: the one place the worker reads it.
+
+    shortcut: reads the stored `accessToken`, which expires after 1 h (apps created on or after Dec 1, 2026);
+    switch to `shop_tokens.access_token()` (refreshes it) once PR #6 merges.
+    """
+    return shop.secret("accessToken")
+
+
+def _schedule_expiry(charge: Charge) -> None:
+    assert charge.expires_at is not None
+    at = (charge.expires_at + EXPIRY_GRACE).astimezone(UTC)
+    client = boto3.client("scheduler", config=_AWS_CONFIG)
+    with contextlib.suppress(client.exceptions.ConflictException):  # a redelivery already created it
+        client.create_schedule(
+            Name=f"exp-{charge.charge_id}",
+            GroupName=os.environ["SCHEDULE_GROUP"],
+            ScheduleExpression=f"at({at:%Y-%m-%dT%H:%M:%S})",
+            ScheduleExpressionTimezone="UTC",
+            FlexibleTimeWindow={"Mode": "OFF"},
+            ActionAfterCompletion="DELETE",
+            Target={
+                "Arn": os.environ["JOBS_QUEUE_ARN"],
+                "RoleArn": os.environ["SCHEDULER_ROLE_ARN"],
+                "Input": json.dumps({"type": "EXPIRY_CHECK", "chargeId": charge.charge_id}),
+                "RetryPolicy": {"MaximumRetryAttempts": 3},
+            },
+        )
+
+
+def _needs_attention(charge: Charge) -> None:
+    # Contract with the `ChargeNeedsAttention` alarm (architecture §9): Count 1 per transition.
+    metrics.add_metric(name="ChargeNeedsAttention", unit=MetricUnit.Count, value=1)
+    logger.error(
+        "Charge needs attention",
+        extra={"event": "charge.needs_attention", "chargeId": charge.charge_id, "shop": charge.shop,
+               "reason": charge.error},
+    )  # fmt: skip
+
+
+@cache
+def _deps() -> payment.Deps:
+    ddb = boto3.resource("dynamodb", config=_AWS_CONFIG)
+    return payment.Deps(
+        repo=ChargeRepository(dynamodb=ddb),
+        shops=ShopStore(ddb.Table(os.environ["SHOPS_TABLE"])),
+        pey_for=pey_client,
+        admin_for=lambda shop: ShopifyAdmin(shop.shop, shopify_token(shop)),
+        schedule_expiry=_schedule_expiry,
+        needs_attention=_needs_attention,
+        now=lambda: datetime.now(UTC),
+    )
+
+
+def dispatch(deps: payment.Deps, msg: dict[str, Any]) -> None:
+    kind = msg.get("type")
+    if kind == "SHOPIFY_WEBHOOK":
+        if msg.get("topic") != "orders/create":
+            return  # orders/cancelled, app/uninstalled and GDPR land with their own features
+        order = json.loads(msg["payload"]) if msg.get("payload") else None
+        if not isinstance(order, dict) or "id" not in order:
+            logger.error("orders/create without an order id", extra={"event": "order.unreadable"})
+            return
+        gateways = order.get("payment_gateway_names")
+        payment.start_charge(
+            deps, msg["shop"], str(order["id"]), gateways if isinstance(gateways, list) else None
+        )
+    elif kind == "PEY_PAID":
+        payment.record_payment(
+            deps, msg["shop"], msg["transactionId"], msg.get("amountCentavos"), msg.get("chargeId"), "webhook"
+        )
+    elif kind == "EXPIRY_CHECK":
+        payment.expiry_check(deps, msg["chargeId"])
+    elif kind == "SWEEP":
+        if payment.sweep(deps):
+            # surfaces in the Lambda's error metric; the next tick retries anyway
+            raise payment.RetryLater("some sweep steps failed")
+    else:
+        logger.error("Unknown job type", extra={"event": "job.unknown", "jobType": kind})
+
+
+@metrics.log_metrics
+@logger.inject_lambda_context(clear_state=True)
+def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    failures = []
+    for record in event.get("Records", []):
+        try:
+            dispatch(_deps(), json.loads(record["body"]))
+        except payment.RetryLater as e:
+            logger.warning("Retry later", extra={"event": "job.retry", "reason": str(e)})
+            failures.append({"itemIdentifier": record["messageId"]})
+        except Exception:
+            logger.exception("Job failed", extra={"event": "job.failed"})
+            failures.append({"itemIdentifier": record["messageId"]})
+    return {"batchItemFailures": failures}

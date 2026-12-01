@@ -101,17 +101,28 @@ def test_pitr_and_retain_on_prod_only(dev: Template, prod: Template) -> None:
             assert replica["PointInTimeRecoverySpecification"] == {"PointInTimeRecoveryEnabled": on}
 
 
-def test_secrets_key_rotates_and_nobody_can_use_it_yet(dev: Template, prod: Template) -> None:
+def test_secrets_key_only_named_roles_decrypt_their_attributes(dev: Template, prod: Template) -> None:
     dev.has_resource_properties("AWS::KMS::Alias", {"AliasName": "alias/ar2p-checkout-dev-secrets"})
     for template, policy in ((prod, "Retain"), (dev, "Delete")):
         (key,) = template.find_resources("AWS::KMS::Key").values()
         assert key["DeletionPolicy"] == policy
         assert key["Properties"]["EnableKeyRotation"] is True
+        admin, *users = key["Properties"]["KeyPolicy"]["Statement"]
         # Root only administers the key; crypto ops need an explicit key-policy grant per Lambda.
-        (stmt,) = key["Properties"]["KeyPolicy"]["Statement"]
         crypto = {"kms:*", "kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey", "kms:GenerateDataKey*"}
-        assert not crypto & set(stmt["Action"])
-        # No identity policy mentions KMS yet.
+        assert not crypto & set(admin["Action"])
+        attrs = {}
+        for stmt in users:
+            assert stmt["Action"] == "kms:Decrypt"
+            role = stmt["Principal"]["AWS"]["Fn::GetAtt"][0]
+            cond = stmt["Condition"]
+            attrs[role.rstrip("0123456789ABCDEF")] = cond["StringEquals"]["kms:EncryptionContext:attr"]
+            assert cond["ForAllValues:StringEquals"]["kms:EncryptionContextKeys"] == ["shop", "attr"]
+        assert attrs == {
+            "WorkerServiceRole": ["peyApiKey", "accessToken"],
+            "PeyWebhooksServiceRole": ["peyWebhookSecret"],
+        }
+        # No identity policy grants KMS: the key policy is the only door.
         kms = [
             s
             for s in _identity_statements(template)
@@ -184,7 +195,7 @@ def test_alarms_notify_alerts_topic(dev: Template, prod: Template) -> None:
         (topic,) = template.find_resources("AWS::SNS::Topic")
         template.resource_count_is("AWS::SNS::Subscription", 0)  # Jose subscribes after deploy
         alarms = template.find_resources("AWS::CloudWatch::Alarm").values()
-        assert len(alarms) == 2
+        assert len(alarms) == 3  # DLQ, ChargeNeedsAttention, worker errors
         for alarm in alarms:
             assert alarm["Properties"]["AlarmActions"] == [{"Ref": topic}]
     dev.has_resource_properties(
@@ -242,4 +253,46 @@ def test_public_route_is_post_and_throttled(dev: Template) -> None:
     dev.has_resource_properties(
         "AWS::ApiGatewayV2::Stage",
         {"DefaultRouteSettings": {"ThrottlingRateLimit": 50, "ThrottlingBurstLimit": 100}},
+    )
+
+
+def test_worker_consumes_jobs_with_partial_batch_failures(dev: Template) -> None:
+    dev.has_resource_properties(
+        "AWS::Lambda::Function",
+        {
+            "Handler": "ar2p_checkout.worker.handler",
+            "Timeout": 60,
+            "Environment": {
+                "Variables": Match.object_like(
+                    {
+                        "POWERTOOLS_SERVICE_NAME": "worker",
+                        "POWERTOOLS_METRICS_NAMESPACE": "AR2PCheckout/dev",
+                        "PEY_MAX_LIVE_AMOUNT": "0.01",
+                    }
+                )
+            },
+        },
+    )
+    dev.has_resource_properties(
+        "AWS::Lambda::EventSourceMapping",
+        {"BatchSize": 5, "FunctionResponseTypes": ["ReportBatchItemFailures"]},
+    )
+    dev.has_resource_properties("AWS::SQS::Queue", {"VisibilityTimeout": 360})
+
+
+def test_prod_worker_has_no_live_cap_override_and_no_base_url(prod: Template) -> None:
+    (worker,) = [
+        f
+        for f in prod.find_resources("AWS::Lambda::Function").values()
+        if f["Properties"]["Handler"] == "ar2p_checkout.worker.handler"
+    ]
+    env = worker["Properties"]["Environment"]["Variables"]
+    assert "PEY_BASE_URL" not in env and "PEY_MAX_LIVE_AMOUNT" not in env
+
+
+def test_pey_webhook_route(dev: Template, prod: Template) -> None:
+    dev.has_resource_properties("AWS::ApiGatewayV2::Route", {"RouteKey": "POST /pey/webhooks/{shopKey}"})
+    prod.has_resource_properties(
+        "AWS::Lambda::Function",
+        {"Handler": "ar2p_checkout.pey_webhooks.handler", "ReservedConcurrentExecutions": 10},
     )
