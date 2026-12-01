@@ -1,6 +1,6 @@
 # 008: Record a push intent with a lease before calling Pey
 
-Status: proposed, in the codi-checkout-payment PR (Dec 1, 2026)
+Status: accepted (Dec 1, 2026, PR #7)
 
 ## Context
 

@@ -17,7 +17,9 @@ Facts marked "verified Nov 30" were checked on shopify.dev that day; anything el
 
 `shopifyapp` gives us request verification, token exchange, token refresh and GraphQL helpers:
 `verify_app_home_req`, `verify_checkout_ui_ext_req`, `verify_webhook_req`, `verify_app_proxy_req`,
-`exchange_using_token_exchange`, `refresh_token_exchanged_access_token`, `admin_graphql_request`.
+`exchange_using_token_exchange`, `refresh_token_exchanged_access_token`, `admin_graphql_request`. These are methods
+of `ShopifyApp`; the module-level functions behind the two token calls are `token_exchange` and
+`refresh_access_token` (checked in the installed 1.1.0 source).
 
 Why this shape (verified Nov 30, 2026):
 
@@ -30,8 +32,9 @@ Why this shape (verified Nov 30, 2026):
   Shopify CLI only for app config (`shopify.app.toml`), extensions and `shopify app deploy`. A minimal `package.json`
   and `shopify.web.toml` make `shopify app dev` work with a Python dev server.
 - **Expiring offline tokens.** Required for Admin API calls by public apps created on or after Apr 1, 2026, and by
-  **all other apps created on or after Dec 1, 2026**. Request `expiring=1` (the `shopifyapp` default); store
-  `refreshToken` and `tokenExpiresAt`; refresh before calls.
+  **all other apps created on or after Dec 1, 2026**. Request `expiring=1` (the `shopifyapp` default). The access
+  token expires after 1 h (`expires_in` 3600) and the refresh token after 90 days. Store `refreshToken`,
+  `tokenExpiresAt` and `refreshTokenExpiresAt`; refresh 5 min before expiry (`shop_tokens.access_token`).
 
 ## 2. App configuration
 
@@ -84,6 +87,8 @@ api_version = "2026-10"
 | `read_products` | UCP `catalog/search` |
 | `write_draft_orders` | Agent path: `draftOrderCreate/Update/Complete/Delete` |
 | `read_shipping` | Agent shipping (P1 calculated rates) |
+| `read_legal_policies` | UCP checkout `links` to the store's policies (`shop.shopPolicies`, PR #8) |
+| `read_payment_terms` | Agent drafts: read the RECEIPT payment terms template (PR #8, [ADR 009](../adr/009-agent-orders-complete-with-receipt-terms.md)); `write_payment_terms` only if S04 live step 2 needs it |
 
 ### Webhook topics
 
@@ -91,7 +96,7 @@ api_version = "2026-10"
 |-------|-----|
 | `orders/create` | Start a CoDi charge if the order used our manual method |
 | `orders/cancelled` | A `REQUESTED` charge → `SUPERSEDED`, no new request |
-| `app/uninstalled` | Delete tokens, ignore that shop's webhooks, cancel pending charges locally |
+| `app/uninstalled` | Delete tokens and Pey secrets, ignore that shop's webhooks (PR #6); cancel pending charges locally (planned) |
 | `customers/data_request`, `customers/redact`, `shop/redact` | Mandatory compliance topics ([GDPR webhooks](../features/gdpr-webhooks.md)) |
 
 Webhook delivery facts (shopify.dev, verified Nov 30; these pages aren't versioned, see Q-SHOP-WEBHOOK-VERSIONING):
@@ -189,9 +194,10 @@ for targets, auth, server-side limits, UI states and copy.
 
 ## 8. Merchant admin (App home, embedded)
 
-Server-rendered HTML from the `app_home` Lambda (Jinja2), with `<meta name="shopify-api-key">`, the App Bridge
-script and the Polaris web components script from Shopify's CDN (confirm the current URLs on shopify.dev before
-hard-coding them). Return the headers from `verify_app_home_req` (CSP `frame-ancestors`). Pages:
+Server-rendered HTML from the `app_home` Lambda, with `<meta name="shopify-api-key">`, the App Bridge script
+(`https://cdn.shopify.com/shopifycloud/app-bridge.js`, unversioned) and the Polaris web components script
+(`https://cdn.shopify.com/shopifycloud/polaris-1.js`, the stable Polaris 1 channel), both checked on shopify.dev
+Dec 1, 2026. PR #6 ships the shell page; the pages below are planned. Return the headers from `verify_app_home_req` (CSP `frame-ancestors`). Pages:
 [features/merchant-onboarding.md](../features/merchant-onboarding.md).
 
 ## 9. Distribution, pilots, IP allowlist

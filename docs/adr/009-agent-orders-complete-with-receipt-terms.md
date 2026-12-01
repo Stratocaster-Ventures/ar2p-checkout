@@ -1,6 +1,6 @@
 # ADR 009: Agent checkouts complete into a payment-pending order, then reuse the checkout settle path
 
-- **Status:** proposed (PR `feat/ucp-business-endpoint`)
+- **Status:** accepted (PR #8); the S04 live check is still pending
 - **Date:** Dec 1, 2026
 - **Spike:** [S04](../spikes/S04-draft-orders.md)
 

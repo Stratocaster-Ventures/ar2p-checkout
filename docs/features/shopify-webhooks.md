@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | in PR #1 (`feat/shopify-webhooks`) |
+| **Status** | shipped (PR #1, 2026-12-01) |
 | **Code** | `app/ar2p_checkout/shopify_webhooks.py`; `infra/ar2p_checkout_infra/app_stack.py`, `lambda_code.py`; `scripts/e2e_shopify_webhooks.py` |
 | **Related** | [ADR 004](../adr/004-shopify-webhook-dedupe-with-lease.md); US-20, US-21, US-31; Q-SHOP-MULTIAPP-HMAC, Q-SHOP-WEBHOOK-VERSIONING; [gdpr-webhooks.md](gdpr-webhooks.md); [reference/shopify.md §2](../reference/shopify.md#webhook-topics) |
 

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | intake in PR #1 (acknowledged and queued); worker handling planned |
+| **Status** | intake shipped (PR #1, 2026-12-01: acknowledged and queued); worker handling planned |
 | **Code** | `app/ar2p_checkout/shopify_webhooks.py` (`GDPR_TOPICS`, `_gdpr_identifiers`); planned: worker handlers |
 | **Related** | [shopify-webhooks.md](shopify-webhooks.md); [reference/shopify.md §2](../reference/shopify.md#webhook-topics); US-21 |
 

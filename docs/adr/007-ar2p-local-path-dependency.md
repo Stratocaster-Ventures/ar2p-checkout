@@ -1,6 +1,6 @@
 # 007: Depend on `ar2p` through an opt-in local path until it can be installed
 
-Status: proposed, in the codi-checkout-payment PR (Dec 1, 2026)
+Status: accepted (Dec 1, 2026, PR #7)
 
 ## Context
 

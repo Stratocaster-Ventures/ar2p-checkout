@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | in PR #4 (`feat/data-infra`, stacked on PR #1) |
+| **Status** | shipped (PR #4, 2026-12-01) |
 | **Code** | `infra/ar2p_checkout_infra/app_stack.py`, `infra/tests/test_app_stack.py` |
 | **Related** | [architecture.md §3, §7, §8, §9](../architecture.md); US-30, US-31, US-32; [charge-state-machine.md](charge-state-machine.md) |
 

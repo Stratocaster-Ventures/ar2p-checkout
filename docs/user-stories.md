@@ -8,11 +8,13 @@ Spanish strings are the exact user-facing copy ([thank-you-extension.md](feature
 
 ## Merchant
 
-**US-01 Install the app** · [merchant-onboarding](features/merchant-onboarding.md) · planned
+**US-01 Install the app** · [merchant-onboarding](features/merchant-onboarding.md) · install and uninstall shipped (PR #6); onboarding pages planned
 As a merchant, I install AR2P Checkout from a custom install link so I can accept CoDi without a payments partner.
 - Given an install link generated for my store, when I install and open the app, then the admin loads inside Shopify
   and my shop is registered as `ACTIVE` with an expiring offline token.
 - Given I uninstall, then my tokens are deleted and the app ignores later webhooks for my shop.
+- Given a late uninstall from a previous install, then my reinstall keeps its tokens.
+- Given I reinstall, then my Pey webhook URL (`shopKey`) is unchanged.
 
 **US-02 Connect my own Pey key** · [merchant-onboarding](features/merchant-onboarding.md) · planned
 As a merchant, I paste my own Pey API key so payments go straight to my account.
@@ -50,12 +52,12 @@ As a merchant, I see every CoDi charge and act on the ones that need me.
 
 ## Shopper
 
-**US-10 Pay with CoDi at checkout** · [codi-checkout-payment](features/codi-checkout-payment.md) · in PR #7
+**US-10 Pay with CoDi at checkout** · [codi-checkout-payment](features/codi-checkout-payment.md) · shipped (PR #7); Thank-you block planned
 As a shopper, I choose "Pagar con CoDi (pey)" and get a payment request on my phone.
 - Given an MXN order with that method and a valid 10-digit phone, when I place it, then a CoDi request from the store
   for the exact total reaches my bank app, and the Thank-you page shows **Revisa tu celular** with a countdown.
 
-**US-11 My order turns paid by itself** · [codi-checkout-payment](features/codi-checkout-payment.md) · in PR #7
+**US-11 My order turns paid by itself** · [codi-checkout-payment](features/codi-checkout-payment.md) · shipped (PR #7); Thank-you block planned
 As a shopper, once I approve in my bank app, the store knows I paid.
 - Given I approve the request, when Pey confirms it, then the order is marked Paid in Shopify and the Thank-you page
   shows **Pagado ✓** with the folio.
@@ -69,7 +71,7 @@ As a shopper without a valid phone on the order, I enter it on the Thank-you pag
 - Nobody else can trigger requests for my order: the backend checks the shop, order age (< 60 min), gateway, unpaid
   state and ≤ 3 sends.
 
-**US-13 Resend when the request expires** · [codi-checkout-payment](features/codi-checkout-payment.md) · expiry in PR #7; resend planned
+**US-13 Resend when the request expires** · [codi-checkout-payment](features/codi-checkout-payment.md) · expiry shipped (PR #7); resend planned
 As a shopper who missed the request, I can ask for a new one.
 - Given no approval by the deadline, then the block shows **La solicitud venció** · "No se realizó ningún cargo." and
   **Reenviar solicitud**.
@@ -81,14 +83,14 @@ As a shopper on a computer, I scan a CoDi QR with my bank app.
 - Given I'm on desktop and choose "Pagar con QR", then a QR for the exact amount appears, and paying it marks the
   order paid like a push.
 
-**US-15 Never charged twice** · [charge-state-machine](features/charge-state-machine.md) · in PR #3
+**US-15 Never charged twice** · [charge-state-machine](features/charge-state-machine.md) · shipped (PR #3, #7)
 As a shopper, I'm not asked to pay twice and a double payment is caught.
 - Given at most one active request per order, then I never get two live requests for one order.
 - Given I somehow pay twice, or pay a different amount, then the order isn't marked paid again and the merchant sees
   it in *Requieren atención*.
 - Given the store's worker crashes in the middle of sending my request, then it never sends me a second one.
 
-**US-16 Buy through an AI agent and pay with CoDi** · [ucp-business-endpoint](features/ucp-business-endpoint.md) · in PR #8
+**US-16 Buy through an AI agent and pay with CoDi** · [ucp-business-endpoint](features/ucp-business-endpoint.md) · shipped (PR #8)
 As a shopper talking to an AI agent, I can buy from a store and approve the CoDi request in my bank app.
 - Given the store sells to agents, then the agent sees only active, available products with Shopify's prices; any
   price or total the agent sends is ignored.
@@ -100,28 +102,28 @@ As a shopper talking to an AI agent, I can buy from a store and approve the CoDi
 
 ## Operator
 
-**US-20 Only genuine Shopify webhooks, each processed once** · [shopify-webhooks](features/shopify-webhooks.md) · in PR #1
+**US-20 Only genuine Shopify webhooks, each processed once** · [shopify-webhooks](features/shopify-webhooks.md) · shipped (PR #1)
 As the operator, I need forged deliveries rejected and real ones processed exactly once.
 - Given a delivery with a missing, wrong or tampered HMAC, then the response is 401 and nothing is stored or queued.
 - Given the same `X-Shopify-Webhook-Id` twice, then one job is queued.
 - Given queuing fails or the Lambda dies mid-delivery, then Shopify's retry is processed, not swallowed.
 
-**US-21 Honor GDPR requests** · [gdpr-webhooks](features/gdpr-webhooks.md) · intake in PR #1
+**US-21 Honor GDPR requests** · [gdpr-webhooks](features/gdpr-webhooks.md) · intake shipped (PR #1); worker planned
 As the operator, I answer Shopify's compliance webhooks.
 - Given `customers/data_request`, `customers/redact` or `shop/redact`, then the app answers 200, queues only the ids
   it needs, and the worker returns or deletes that data.
 
-**US-30 Know when a charge needs a human** · [data-infra](features/data-infra.md) · alarm in PR #4
+**US-30 Know when a charge needs a human** · [data-infra](features/data-infra.md) · alarm shipped (PR #4)
 As the operator, I'm alerted when money moved but the order can't settle automatically.
 - Given any charge enters `NEEDS_ATTENTION`, then `ChargeNeedsAttention` fires within 5 minutes and notifies the
   alerts topic.
 - Given a charge stays `PAID` without settling for more than 2 minutes, then an alarm fires (planned).
 
-**US-31 Know when work is lost** · [data-infra](features/data-infra.md) · in PR #1, #4
+**US-31 Know when work is lost** · [data-infra](features/data-infra.md) · shipped (PR #1, #4)
 As the operator, I'm alerted when queued work fails.
 - Given a message lands in the jobs DLQ, then `JobsDlqNotEmpty` notifies the alerts topic.
 - Given a push's expiry timer is lost, then the 5-minute sweeper still checks it.
 
-**US-32 Cap the AWS bill** · [data-infra](features/data-infra.md) · in PR #4
+**US-32 Cap the AWS bill** · [data-infra](features/data-infra.md) · shipped (PR #4)
 As the operator, I'm warned before the account costs more than $20 a month.
 - Given prod spend reaches 80% actual or 100% forecast of $20, then the alerts topic is notified.
