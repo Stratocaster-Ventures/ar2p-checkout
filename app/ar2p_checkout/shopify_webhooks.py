@@ -18,7 +18,8 @@ from typing import Any
 
 import boto3
 from aws_lambda_powertools import Logger
-from botocore.exceptions import ClientError
+from botocore.config import Config
+from botocore.exceptions import BotoCoreError, ClientError
 from shopify_app.verify.webhook import verify_webhook_req
 
 logger = Logger(service="shopify-webhooks")
@@ -35,25 +36,58 @@ TOPICS = frozenset(
     }
 )
 DEDUPE_TTL_SECONDS = 7 * 24 * 3600
+# A delivery owns its dedupe record for this long. If it dies between the put and the send, Shopify's
+# next retry reclaims the record once the lease is over, so a crash can't turn into a lost webhook.
+LEASE_SECONDS = 30
+GDPR_TOPICS = frozenset({"customers/data_request", "customers/redact", "shop/redact"})
+# Each call fails fast so the handler can still release its lease and answer inside Shopify's 5 s window.
+_AWS_CONFIG = Config(connect_timeout=1, read_timeout=2, retries={"max_attempts": 2, "mode": "standard"})
 # SQS caps a message at 256 KiB; keep headroom for the envelope. The worker re-reads orders by GraphQL anyway.
 MAX_PAYLOAD_BYTES = 200_000
 
 
 @cache
 def _dynamodb() -> Any:
-    return boto3.client("dynamodb")
+    return boto3.client("dynamodb", config=_AWS_CONFIG)
 
 
 @cache
 def _sqs() -> Any:
-    return boto3.client("sqs")
+    return boto3.client("sqs", config=_AWS_CONFIG)
 
 
 @cache
 def _client_secret() -> str:
     # shortcut: cached per container, so a rotated secret needs a redeploy; upgrade with old_client_secret.
-    resp = boto3.client("secretsmanager").get_secret_value(SecretId=os.environ["SHOPIFY_CLIENT_SECRET_NAME"])
+    resp = boto3.client("secretsmanager", config=_AWS_CONFIG).get_secret_value(
+        SecretId=os.environ["SHOPIFY_CLIENT_SECRET_NAME"]
+    )
     return str(resp["SecretString"])
+
+
+def _gdpr_identifiers(body: str) -> str | None:
+    """Only the ids the worker needs to find our rows. Never forward the customer's email or phone.
+
+    We key everything by shop and order, so `orders_to_redact` / `orders_requested` (plus the customer and
+    request ids for the audit trail) are enough. Fields per shopify.dev "Privacy law compliance".
+    """
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    customer = data.get("customer")
+    request = data.get("data_request")
+    kept = {
+        "shop_id": data.get("shop_id"),
+        "shop_domain": data.get("shop_domain"),
+        "customer_id": customer.get("id") if isinstance(customer, dict) else None,
+        "orders_to_redact": data.get("orders_to_redact"),
+        "orders_requested": data.get("orders_requested"),
+        "data_request_id": request.get("id") if isinstance(request, dict) else None,
+    }
+    return json.dumps({k: v for k, v in kept.items() if v is not None})
 
 
 def _response(status: int) -> dict[str, Any]:
@@ -113,22 +147,36 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     key = {"eventKey": {"S": f"shopify#{webhook_id}"}}
     now = int(time.time())
     try:
+        # Claim the delivery: a new id, or a PENDING one whose owner's lease ran out (crashed or timed out).
         _dynamodb().put_item(
             TableName=table,
             Item={
                 **key,
+                "state": {"S": "PENDING"},
+                "leaseUntil": {"N": str(now + LEASE_SECONDS)},
                 "receivedAt": {"S": datetime.now(UTC).isoformat()},
                 "ttl": {"N": str(now + DEDUPE_TTL_SECONDS)},
             },
-            ConditionExpression="attribute_not_exists(eventKey)",
+            ConditionExpression="attribute_not_exists(eventKey) OR (#s = :pending AND leaseUntil < :now)",
+            ExpressionAttributeNames={"#s": "state"},
+            ExpressionAttributeValues={":pending": {"S": "PENDING"}, ":now": {"N": str(now)}},
+            ReturnValuesOnConditionCheckFailure="ALL_OLD",
         )
     except ClientError as exc:
         if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
             raise
-        logger.warning("Duplicate delivery", extra={"event": "webhook.duplicate"})
-        return _response(200)
+        if exc.response.get("Item", {}).get("state", {}).get("S") == "DONE":
+            logger.warning("Duplicate delivery", extra={"event": "webhook.duplicate"})
+            return _response(200)
+        # Another invocation holds the lease and may still enqueue; let Shopify retry rather than risk a loss.
+        logger.warning(
+            "Delivery in flight elsewhere; asking Shopify to retry", extra={"event": "webhook.in_flight"}
+        )
+        return _response(503)
 
-    payload: str | None = body if len(body.encode("utf-8")) <= MAX_PAYLOAD_BYTES else None
+    payload = _gdpr_identifiers(body) if topic in GDPR_TOPICS else body
+    if payload is not None and len(payload.encode("utf-8")) > MAX_PAYLOAD_BYTES:
+        payload = None
     message = {
         "type": "SHOPIFY_WEBHOOK",
         "webhookId": webhook_id,
@@ -141,11 +189,32 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     }
     try:
         _sqs().send_message(QueueUrl=os.environ["JOBS_QUEUE_URL"], MessageBody=json.dumps(message))
-    except ClientError:
-        # Release the dedupe key so Shopify's retry isn't swallowed as a duplicate.
+    except (ClientError, BotoCoreError):
         logger.exception("Enqueue failed; asking Shopify to retry", extra={"event": "webhook.enqueue_failed"})
-        _dynamodb().delete_item(TableName=table, Key=key)
+        try:
+            # Release early so the retry needn't wait out the lease; if this fails, the lease expires anyway.
+            _dynamodb().delete_item(
+                TableName=table,
+                Key=key,
+                ConditionExpression="#s = :pending",
+                ExpressionAttributeNames={"#s": "state"},
+                ExpressionAttributeValues={":pending": {"S": "PENDING"}},
+            )
+        except (ClientError, BotoCoreError):
+            logger.exception("Lease release failed", extra={"event": "webhook.release_failed"})
         return _response(500)
+
+    try:
+        _dynamodb().update_item(
+            TableName=table,
+            Key=key,
+            UpdateExpression="SET #s = :done REMOVE leaseUntil",
+            ExpressionAttributeNames={"#s": "state"},
+            ExpressionAttributeValues={":done": {"S": "DONE"}},
+        )
+    except (ClientError, BotoCoreError):
+        # Already queued, so 200. Worst case a retry after the lease enqueues again; the worker is idempotent.
+        logger.exception("Could not mark delivery done", extra={"event": "webhook.mark_done_failed"})
 
     logger.info(
         "Shopify webhook queued",

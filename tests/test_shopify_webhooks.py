@@ -7,12 +7,14 @@ import hashlib
 import hmac
 import json
 import secrets
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
 import boto3
 import pytest
+from botocore.exceptions import EndpointConnectionError
 from moto import mock_aws
 
 from ar2p_checkout import shopify_webhooks as wh
@@ -116,6 +118,7 @@ def test_valid_hmac_dedupes_and_enqueues(aws: dict[str, Any]) -> None:
         TableName="Events", Key={"eventKey": {"S": "shopify#b54557e4-bdd9-4b37-8a5f-bf7d70bcd043"}}
     )["Item"]
     assert "ttl" in item
+    assert item["state"]["S"] == "DONE"
 
 
 def test_base64_encoded_body_verifies_against_raw_bytes(aws: dict[str, Any]) -> None:
@@ -176,6 +179,48 @@ def test_compliance_topic_is_acknowledged_and_queued(aws: dict[str, Any]) -> Non
     assert queued(aws)[0]["topic"] == "shop/redact"
 
 
+def test_gdpr_redact_queues_identifiers_only(aws: dict[str, Any]) -> None:
+    # Payload shape from shopify.dev "Privacy law compliance" (customers/redact).
+    body = json.dumps(
+        {
+            "shop_id": 954889,
+            "shop_domain": "ar2p-dev.myshopify.com",
+            "customer": {"id": 191167, "email": "john@example.com", "phone": "0000000000"},
+            "orders_to_redact": [299938, 280263],
+        }
+    )
+    resp = call(make_event(body, hmac_value=sign(body.encode(), aws["secret"]), topic="customers/redact"))
+
+    assert resp["statusCode"] == 200
+    [msg] = queued(aws)
+    assert json.loads(msg["payload"]) == {
+        "shop_id": 954889,
+        "shop_domain": "ar2p-dev.myshopify.com",
+        "customer_id": 191167,
+        "orders_to_redact": [299938, 280263],
+    }
+    assert "john@example.com" not in json.dumps(msg)
+    assert "0000000000" not in json.dumps(msg)
+
+
+def test_gdpr_data_request_keeps_request_and_order_ids(aws: dict[str, Any]) -> None:
+    body = json.dumps(
+        {
+            "shop_id": 954889,
+            "shop_domain": "ar2p-dev.myshopify.com",
+            "orders_requested": [299938],
+            "customer": {"id": 191167, "email": "john@example.com", "phone": "0000000000"},
+            "data_request": {"id": 9999},
+        }
+    )
+    call(make_event(body, hmac_value=sign(body.encode(), aws["secret"]), topic="customers/data_request"))
+
+    payload = json.loads(queued(aws)[0]["payload"])
+    assert payload["orders_requested"] == [299938]
+    assert payload["data_request_id"] == 9999
+    assert "email" not in json.dumps(payload)
+
+
 def test_unknown_topic_is_200_and_not_queued(aws: dict[str, Any]) -> None:
     resp = call(make_event(BODY, hmac_value=sign(BODY.encode(), aws["secret"]), topic="products/update"))
 
@@ -195,6 +240,57 @@ def test_enqueue_failure_returns_500_and_releases_dedupe_so_retry_works(
     monkeypatch.setenv("JOBS_QUEUE_URL", aws["queue_url"])
     assert call(event)["statusCode"] == 200
     assert len(queued(aws)) == 1
+
+
+def put_lease(aws: dict[str, Any], lease_until: int) -> None:
+    """A PENDING record as left by an invocation that claimed the delivery and then died."""
+    aws["ddb"].put_item(
+        TableName="Events",
+        Item={
+            "eventKey": {"S": "shopify#b54557e4-bdd9-4b37-8a5f-bf7d70bcd043"},
+            "state": {"S": "PENDING"},
+            "leaseUntil": {"N": str(lease_until)},
+            "ttl": {"N": str(int(time.time()) + 3600)},
+        },
+    )
+
+
+def test_network_error_on_send_returns_500_and_retry_is_processed(
+    aws: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    event = make_event(BODY, hmac_value=sign(BODY.encode(), aws["secret"]))
+    sqs_client = wh._sqs()
+
+    def unreachable(**_: Any) -> None:
+        raise EndpointConnectionError(endpoint_url="https://sqs.us-east-1.amazonaws.com")
+
+    with monkeypatch.context() as m:
+        m.setattr(sqs_client, "send_message", unreachable)
+        assert call(event)["statusCode"] == 500
+    assert aws["ddb"].scan(TableName="Events")["Count"] == 0
+
+    assert call(event)["statusCode"] == 200
+    assert len(queued(aws)) == 1
+
+
+def test_crash_after_put_is_reclaimed_after_lease_expiry(aws: dict[str, Any]) -> None:
+    put_lease(aws, lease_until=int(time.time()) - 1)
+
+    resp = call(make_event(BODY, hmac_value=sign(BODY.encode(), aws["secret"])))
+
+    assert resp["statusCode"] == 200
+    assert len(queued(aws)) == 1
+    assert call(make_event(BODY, hmac_value=sign(BODY.encode(), aws["secret"])))["statusCode"] == 200
+    assert queued(aws) == []  # now DONE: a further retry is a duplicate
+
+
+def test_retry_within_lease_is_503_and_not_queued(aws: dict[str, Any]) -> None:
+    put_lease(aws, lease_until=int(time.time()) + wh.LEASE_SECONDS)
+
+    resp = call(make_event(BODY, hmac_value=sign(BODY.encode(), aws["secret"])))
+
+    assert resp["statusCode"] == 503
+    assert queued(aws) == []
 
 
 def test_oversized_payload_is_queued_without_body(aws: dict[str, Any]) -> None:

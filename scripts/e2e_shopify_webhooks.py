@@ -58,8 +58,9 @@ def main() -> int:
         SHOPIFY_CLIENT_SECRET_NAME="/local/ar2p-checkout/shopify-client-secret",
         EVENTS_TABLE_NAME=table,
     )
-    for svc in ("dynamodb", "sqs", "secretsmanager"):  # refuse to run against real AWS
-        assert "amazonaws.com" not in boto3.client(svc).meta.endpoint_url, svc
+    for svc in ("dynamodb", "sqs", "secretsmanager"):  # refuse to run against real AWS (not an assert: -O)
+        if "amazonaws.com" in boto3.client(svc).meta.endpoint_url:
+            sys.exit(f"refusing to run: {svc} endpoint resolves to real AWS")
     client_secret = secrets.token_hex(16)  # generated per run, never printed
     boto3.client("secretsmanager").create_secret(
         Name=os.environ["SHOPIFY_CLIENT_SECRET_NAME"], SecretString=client_secret

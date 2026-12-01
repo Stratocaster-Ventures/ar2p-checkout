@@ -89,7 +89,7 @@ class CheckoutAppStack(cdk.Stack):
                 removal_policy=cdk.RemovalPolicy.DESTROY,
             ),
         )
-        events.grant(webhooks_fn, "dynamodb:PutItem", "dynamodb:DeleteItem")
+        events.grant(webhooks_fn, "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem")
         jobs.grant_send_messages(webhooks_fn)
         client_secret.grant_read(webhooks_fn)
 
