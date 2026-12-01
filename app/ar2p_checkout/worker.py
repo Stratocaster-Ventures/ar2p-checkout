@@ -52,8 +52,9 @@ def shopify_token(shop: Shop) -> SecretStr:
     """The shop's Admin API token: the one place the worker reads it.
 
     Expiring offline tokens live 1 h (apps created on or after Dec 1, 2026), so this refreshes and stores the
-    rotation when needed. Raises `ShopNotActiveError` if the shop was uninstalled (tokens wiped) or its
-    refresh token is dead; the job is retried and, once the row says UNINSTALLED, payment.py stops asking.
+    rotation when needed. Raises `ShopNotActiveError` when no retry helps (uninstalled, or a dead refresh
+    token: the merchant must reopen the app); `payment.settle` hands such a paid charge to a human.
+    `RefreshFailedError` (network, 5xx) is retried like any other job failure.
     """
     return SecretStr(shop_tokens.access_token(shop.shop, shop_tokens.shopify_app()))
 

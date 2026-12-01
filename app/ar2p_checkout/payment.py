@@ -8,6 +8,7 @@ most once per order. Spec: docs/features/codi-checkout-payment.md.
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -29,8 +30,9 @@ from ar2p.phone import mask_phone, normalize_phone
 from ar2p_checkout.charges import Charge, ChargeRepository, ConcurrentUpdate, Event, OrderStatus, State
 from ar2p_checkout.charges.fsm import EXPIRY_GRACE
 from ar2p_checkout.charges.repository import PushClaim
+from ar2p_checkout.shop_tokens import ShopNotActiveError
 from ar2p_checkout.shopify_admin import Order, ShopifyAdmin
-from ar2p_checkout.shops import Shop, ShopStore
+from ar2p_checkout.shops import Shop, ShopNotFound, ShopStore
 
 logger = Logger(service="worker", child=True)
 
@@ -236,13 +238,16 @@ def settle(deps: Deps, charge_id: str) -> None:
     """PAID → SETTLED via `orderMarkAsPaid` (at most once per order), or NEEDS_ATTENTION."""
     charge = deps.repo.get(charge_id)
     shop = deps.shops.get(charge.shop)
-    # Uninstalled mid-flight (app/uninstalled wipes the tokens): the buyer paid but we can't mark the order.
-    # NEEDS_ATTENTION hands it to a human and ends the retries and sweeps (no DLQ storm).
-    admin = deps.admin_for(shop) if shop.status == "ACTIVE" else None
+    # Uninstalled mid-flight (app/uninstalled wipes the tokens) or a dead refresh token: the buyer paid but
+    # we can't mark the order. NEEDS_ATTENTION hands it to a human and ends retries and sweeps (no DLQ storm).
+    admin = None
+    if shop.status == "ACTIVE":
+        with contextlib.suppress(ShopNotActiveError):
+            admin = deps.admin_for(shop)
 
     def read_status(c: Charge) -> OrderStatus:
         if admin is None:
-            logger.error("Paid charge of an uninstalled shop", extra={"event": "charge.shop_inactive",
+            logger.error("Paid charge of a shop without a token", extra={"event": "charge.shop_inactive",
                          "chargeId": c.charge_id, "shop": c.shop, "status": shop.status})  # fmt: skip
             return OrderStatus.CANCELLED  # never ours to mark paid now
         order = admin.order(c.order_id)
@@ -287,14 +292,19 @@ def expiry_check(deps: Deps, charge_id: str) -> None:
     if charge.expires_at is None or now < charge.expires_at + EXPIRY_GRACE:
         raise RetryLater(f"{charge_id}: expiry check before expires_at + 30 s")
     shop = deps.shops.get(charge.shop)
-    if shop.status != "ACTIVE":
-        # Uninstalled mid-flight: the Pey key is gone, so no poll. EXPIRED (not terminal) stops the timer and
-        # the sweeper; a payment that still arrives moves it on (late payment edge).
+    try:
+        pey = deps.pey_for(shop) if shop.status == "ACTIVE" else None
+    except ShopNotFound:  # reinstalled, but the Pey key isn't set up again yet
+        pey = None
+    if pey is None:
+        # Uninstalled mid-flight: no Pey key, so no poll, and the uninstall also removed the webhook secret,
+        # so a payment can't reach us. EXPIRED stops the timer and the sweeper; the buyer may have paid, so a
+        # human checks Pey (ChargeNeedsAttention metric, same alarm).
         applied = deps.repo.apply(charge_id, Event.EXPIRY_CONFIRMED, now, error="shop_uninstalled")
         if applied.changed:
-            _log(applied.charge, "charge.expired", "Shop uninstalled; expired without a poll", "warning")
+            _log(applied.charge, "charge.expired", "Shop without a Pey key; expired unconfirmed", "error")
+            deps.needs_attention(applied.charge)
         return
-    pey = deps.pey_for(shop)
     try:
         txn = pey.get_transaction(charge.pey_transaction_id)
     finally:

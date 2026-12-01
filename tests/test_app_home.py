@@ -369,14 +369,20 @@ def test_logs_never_contain_tokens_or_secret(aws: dict[str, Any], caplog: pytest
 # --- shop_tokens.access_token: background refresh of the expiring offline token ---
 
 
-def _install(aws: dict[str, Any], *, expires_in: timedelta, started_at: datetime | None = None) -> bool:
+def _install(
+    aws: dict[str, Any],
+    *,
+    expires_in: timedelta,
+    started_at: datetime | None = None,
+    access: str = "shpat_old",
+) -> bool:
     from shopify_app import TokenExchangeAccessToken
 
     return shop_tokens.save_install(
         SHOP,
         TokenExchangeAccessToken(
             shop="ar2p-dev",
-            token="shpat_old",
+            token=access,
             expires=(datetime.now(UTC) + expires_in).strftime("%Y-%m-%dT%H:%M:%SZ"),
             scope="read_orders",
             access_mode="offline",
@@ -435,3 +441,29 @@ def test_access_token_refused_after_uninstall(aws: dict[str, Any]) -> None:
     with pytest.raises(shop_tokens.ShopNotActiveError):
         shop_tokens.access_token(SHOP, ShopifyApp(CLIENT_ID, aws["secret"]))
     assert route.call_count == 0
+
+
+@respx.mock
+def test_access_token_dead_refresh_token_is_not_retryable(aws: dict[str, Any]) -> None:
+    respx.post(TOKEN_URL).mock(return_value=httpx.Response(400, json={"error": "invalid_grant"}))
+    _install(aws, expires_in=timedelta(minutes=2))
+
+    with pytest.raises(shop_tokens.ShopNotActiveError):
+        shop_tokens.access_token(SHOP, ShopifyApp(CLIENT_ID, aws["secret"]))
+
+
+@respx.mock
+def test_concurrent_refresh_keeps_the_pair_stored_first(aws: dict[str, Any]) -> None:
+    """Two Lambdas refresh at the hour mark; the slower one must not overwrite the newer pair."""
+    _install(aws, expires_in=timedelta(minutes=2))
+
+    def other_refresh_lands_first(request: httpx.Request) -> httpx.Response:
+        _install(aws, expires_in=timedelta(hours=1), access="shpat_other")
+        return token_response("shpat_mine", "shprt_mine")
+
+    respx.post(TOKEN_URL).mock(side_effect=other_refresh_lands_first)
+
+    assert shop_tokens.access_token(SHOP, ShopifyApp(CLIENT_ID, aws["secret"])) == "shpat_other"
+    item = row(aws)
+    assert item is not None
+    assert shop_tokens.decrypt(SHOP, "accessToken", item["accessToken"]["B"]) == "shpat_other"

@@ -228,6 +228,7 @@ def test_shop_uninstalled_mid_flight_ends_quietly(handler_world: World) -> None:
     }
     expired = w.charge()
     assert expired.state is State.EXPIRED and expired.error == "shop_uninstalled"
+    assert [c.charge_id for c in w.attention] == [expired.charge_id]  # a human checks Pey
     assert w.repo.due(State.REQUESTED, w.clock() + timedelta(days=1)) == []  # the sweeper won't see it again
     # A paid charge still waiting to settle when the shop goes: a human, once.
     paid = w.repo.record_payment(expired.charge_id, 64900, w.clock()).charge
@@ -237,7 +238,8 @@ def test_shop_uninstalled_mid_flight_ends_quietly(handler_world: World) -> None:
         out = worker.handler({"Records": [_record({"type": "SWEEP"})]}, CTX)
         assert out == {"batchItemFailures": []}
     assert w.charge().state is State.NEEDS_ATTENTION
-    assert [c.charge_id for c in w.attention] == [paid.charge_id]
+    # Twice for this charge: once unconfirmed at expiry (the buyer may have paid), once paid but unsettleable.
+    assert [c.charge_id for c in w.attention] == [paid.charge_id, paid.charge_id]
     assert w.admin.mark_calls == 0
 
 
@@ -255,3 +257,28 @@ def test_uninstall_racing_a_token_read_retries_once_then_stops(handler_world: Wo
     }
     assert worker.handler({"Records": [_record(_order_job())]}, CTX) == {"batchItemFailures": []}
     assert w.repo.head(SHOP, "1001") is None
+
+
+def test_dead_refresh_token_hands_a_paid_charge_to_a_human(handler_world: World) -> None:
+    """invalid_grant: no retry helps until the merchant reopens the app (no DLQ loop); a 5xx is retried."""
+    w = handler_world
+    worker.handler({"Records": [_record(_order_job())]}, CTX)
+    cid = w.charge().charge_id
+    paid = {"type": "PEY_PAID", "shop": SHOP, "transactionId": "txn-1", "amountCentavos": 64900}
+    paid["chargeId"] = cid
+
+    def flaky(shop: Any) -> Any:
+        raise shop_tokens.RefreshFailedError("server_error")
+
+    w.deps.admin_for = flaky
+    retried = {"batchItemFailures": [{"itemIdentifier": "m1"}]}
+    assert worker.handler({"Records": [_record(paid)]}, CTX) == retried
+    assert w.charge().state is State.PAID  # still ours to settle on the retry
+
+    def dead(shop: Any) -> Any:
+        raise shop_tokens.ShopNotActiveError("invalid_grant")
+
+    w.deps.admin_for = dead
+    assert worker.handler({"Records": [_record(paid)]}, CTX) == {"batchItemFailures": []}
+    assert w.charge().state is State.NEEDS_ATTENTION and w.admin.mark_calls == 0
+    assert [c.charge_id for c in w.attention] == [cid]
