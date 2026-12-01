@@ -1,0 +1,71 @@
+# Open questions
+
+Technical unknowns for the app. Each has an owner, how we answer it, and the **default** we build toward until it's
+answered, so nothing blocks. "J" = Jose, "A" = coding agent. IDs match the planning pack's `OPEN_QUESTIONS.md`
+(ported Dec 1, 2026); Pey-only and mandate questions live in the `ar2p` repo. When a question is answered, move it to
+**Answered** with the date and the decision, and update the doc that described the default.
+
+## Shopify
+
+| ID | Question | How we answer | Default |
+|----|----------|---------------|---------|
+| Q-SHOP-MANUAL | Can the app create or verify a manual payment method by API? Do dev stores accept test orders with a manual method, and is `paymentGatewayNames` exactly our method name? | Spike S3 (`docs/spikes/S02-S04-steps.md`) | The merchant adds it by hand; onboarding detects it from the first order |
+| Q-DRAFT | `draftOrderComplete` on 2026-10: exact arguments (payment gateway), and does the order show Paid with the right totals and taxes? | Spike S4 | Complete only after payment |
+| Q-SHOP-DRAFT-PENDING | `draftOrderComplete(paymentPending:)` is **deprecated** in 2026-10. What replaces it for "complete unpaid, then mark paid"? Where does a manual method's `paymentGatewayId` come from? | Spike S4 | Complete only after payment, so the fallback isn't needed |
+| Q-SHOP-MARKPAID-TWICE | What does a second `orderMarkAsPaid` on a paid order return (userError or no-op)? | Spike S3 step 5 | Re-read `displayFinancialStatus` first and skip if `PAID`; the order record's `settledBy` claim already prevents a second call |
+| Q-SHOP-MULTIAPP-HMAC | One app instance per pilot means one client secret per app, but a delivery doesn't say which app sent it. Per-app route (`/shopify/webhooks/{clientId}`) or try each secret? | A, when the first pilot app exists | One secret, one route (PR #1). Leaning per-app route: trying N secrets weakens the 401 signal |
+| Q-SHOP-WEBHOOK-VERSIONING | shopify.dev's webhook pages aren't versioned, so headers and HMAC were checked on the current page, not a 2026-10 snapshot. `shopifyapp` 1.1.0 also accepts unprefixed `shopify-hmac-sha256` / `shopify-shop-domain` headers the docs don't mention. | Re-check in S2 with a real delivery | Lowercase headers, `verify_webhook_req`, dedupe on `X-Shopify-Webhook-Id` |
+| Q-SHOP-MARKPAID-PERM | Does `write_orders` give the app the `mark_orders_as_paid` permission `orderMarkAsPaid` needs? | Spike S3 | Assume yes; fail loudly in the self-test if not |
+| Q-PCD | Is protected customer data Level 2 (phone, name) approval needed for a custom-distribution app, and how long does it take? | Dev Dashboard | Request it Dec 3; read the phone from the order |
+| Q-ALLOWLIST | Exact IP allowlist settings for Lambda egress on installs outside the org | Dev Dashboard docs + a pilot install | Allow AWS ASNs; fall back to the demo store only |
+| Q-TOML-KEYS | Exact `shopify.app.toml` keys for CLI 5.x (e.g. `compliance_topics`) | `shopify app config validate` in S2 | The TOML in [reference/shopify.md §2](reference/shopify.md#2-app-configuration) |
+| Q-QR-COMPONENT | Is there a QR component in checkout UI components 2026-10? | Read the component list when the extension starts | Render a PNG with `Image` |
+| Q-CDN-URLS | Current App Bridge and Polaris web components CDN URLs | shopify.dev before hard-coding | — |
+| Q-META | Does Shopify-powered direct checkout in third-party AI assistants offer manual payment methods? | Test S16 (≤ 1 h, Jose) | Assume no; future work only |
+| Q-GDPR-DELIVERY | `customers/data_request`: the planning doc says "email the merchant the data we hold". The app has no email path. Show it in the admin instead? | J | Show it in the admin; no email |
+
+## Pey (as it affects the app)
+
+| ID | Question | How we answer | Default |
+|----|----------|---------------|---------|
+| Q-PEY-PENDING | Do PENDING pushes appear in `GET /transaction/api-key`, and does `metadata` round-trip there? Needed for lookup-before-retry. | Live L4 | No automatic retry after a timeout ([ADR 005](adr/005-uncertain-push-needs-attention.md)); "Revisa tu app bancaria" + manual resend |
+| Q-PEY-RETRY | Pey webhook retry policy and ordering | Pey support + live runs | At-least-once, unordered, possibly never; the poll covers it |
+| Q-PEY-EXPIRY | What does the payer see when a push isn't approved, and does it expire on Pey's side? | Live L4 | Our own expiry plus poll |
+| Q-PEY-WHID | Does a Pey redelivery reuse the same `webhook-id`? | Pey support + live | Assume yes; amount check and FSM still prevent a double mark-paid |
+| Q-LATE-PAID | Agent path: a push paid after its spend reservation was released isn't counted toward mandate caps | J (with the worker) | Charge → `NEEDS_ATTENTION`; decide whether to re-count it |
+
+## Repo, CI and infra
+
+| ID | Question | How we answer | Default |
+|----|----------|---------------|---------|
+| Q-AR2P-DEP | `ar2p` is a **private** GitHub repo today (checked Dec 1), and `app/pyproject.toml` doesn't depend on it yet. How do CI and the Lambda bundler install it: a deploy key / fine-grained token as a CI secret, making `ar2p` public first, or a wheel published elsewhere? | J | Pin a git tag once `ar2p` is public (it must be, before submission); until then don't add the dependency |
+| Q-UCP-UNLISTED | UCP status for Charge states the planning docs didn't map (`CREATED`, `PAID`, `SUPERSEDED`, `NEEDS_ATTENTION`, `REFUNDED_MANUAL`) | J | PR #3 defaults ([architecture.md §5](architecture.md#5-charge-state-machine)) |
+| Q-BUDGET-OWNER | Budget `ar2p-monthly` is account-wide; if the `ar2p` stack also creates it, the second deploy fails. Which stack owns it? | J | This app's prod stack (PR #4) |
+| Q-SETTLE-LEASE | The 60 s settle lease: a `mark_paid` slower than that can be retried by a second worker | Measure Shopify latency in S3 | 60 s (`shortcut:` in PR #3) |
+| Q-CLIENT-SECRET-KMS | The Shopify client secret uses the default `aws/secretsmanager` key, while the stack rule is "Secrets Manager plus a KMS CMK" | J | Default key (PR #1); moving to the CMK needs a key-policy grant |
+| Q-REGION | `us-east-1` or `mx-central-1`? | A → J | **Decided Dec 1: `us-east-2`.** The AWS project uses the new AWS experience, which fixes one Region per project (us-east-2). All our services are on its free plan; cross-Region features are not. |
+
+## Contradictions to resolve
+
+Places where the planning docs and PR code (or two docs) disagree. Ported as-is, not silently resolved.
+
+| # | Where | Disagreement | Currently documented as |
+|---|-------|--------------|-------------------------|
+| C1 | Planning `ARCHITECTURE.md` §5 diagram vs PR #3 `fsm.TRANSITIONS` | The diagram has `FAILED → [*]` (terminal) and `CREATED → CREATED` on any 429/5xx. PR #3 makes `FAILED` non-terminal (`→ NEEDS_ATTENTION` on payment), adds `SUPERSEDED → PAID` and amount-mismatch edges, and retries only clean 429/503 | PR #3 ([ADR 005](adr/005-uncertain-push-needs-attention.md)) |
+| C2 | Planning `TESTING.md` §2 vs PR #3 | "429/503 → retryable" for errors generally; PR #3 treats any other 5xx and timeouts as outcome-unknown, no retry | PR #3 |
+| C3 | Planning `ARCHITECTURE.md` §7.1 vs PR #4 | `Checkouts` lists `expiresAt (TTL)`; PR #4 uses a separate numeric `ttl` = `expiresAt` + 7 d | PR #4 |
+| C4 | Planning `ARCHITECTURE.md` §7.1 vs PR #3 README | The order record lists `headChargeId`, `settledBy`, `settleLeaseUntil`; PR #3 also writes `markAttemptedBy` | PR #3 |
+| C5 | Expiry length | `ARCHITECTURE.md` §5: `expiration` defaults to 360 s (Thank-you countdown "Vence en 5:42", Ajustes "≥ 360 s"); `OPEN_QUESTIONS.md` Q-PEY-EXPIRY default: "our own 10-min expiry"; QR uses `expiration` 600 | 360 s for pushes, 600 s for QR; needs Jose |
+| C6 | PR #1 description vs PR #1 code | The description's flow says "PutItem IF NOT EXISTS; exists → 200; on SQS failure delete the key". The code uses a 30 s `PENDING` lease, returns **503** while another delivery is in flight, and marks `DONE` after the send. The description's IAM list (PutItem/DeleteItem) also omits the `UpdateItem` the code is granted | Code ([ADR 004](adr/004-shopify-webhook-dedupe-with-lease.md)) |
+| C7 | Planning `ARCHITECTURE.md` §1 and the old `CLAUDE.md` vs reality | Docs say `ar2p` is a public repo and that this app depends on it pinned to a git tag. `ar2p` is private and there's no dependency yet | Q-AR2P-DEP |
+| C8 | Planning `ARCHITECTURE.md` §2 vs `SHOPIFY_APP.md` §6 | §2 calls the UCP profile "per-shop `/.well-known/ucp`-style"; §6 says it is deliberately **not** at `/.well-known/ucp` (Shopify owns that path) | `SHOPIFY_APP.md` §6 |
+| C9 | Planning `ARCHITECTURE.md` §2 vs PR #4 | "5-min sweeper rule" (an EventBridge rule); PR #4 builds it as an EventBridge Scheduler schedule | PR #4 |
+| C10 | Planning `TESTING.md` §6 vs `SHOPIFY_APP.md` §2 | TESTING lists scopes `write_orders, mark_orders_as_paid, write_draft_orders, read_products`; the TOML has `read_orders, write_orders, read_products, write_draft_orders, read_shipping`. `mark_orders_as_paid` is a permission, not a TOML scope | The TOML; Q-SHOP-MARKPAID-PERM |
+| C11 | Planning `TESTING.md` §6 vs PR #4 | "Alarm on `NEEDS_ATTENTION` > 0" reads as a stock of stuck charges; PR #4's alarm counts transitions into it over 5 min | PR #4 (stock alarm not built) |
+| C12 | Planning `CLAUDE.md` §1 vs PR #1 | "Secrets: Secrets Manager plus a KMS CMK"; PR #1 stores the Shopify client secret under the default `aws/secretsmanager` key | Q-CLIENT-SECRET-KMS |
+| C13 | PR #4 budget vs `ar2p` | Both stacks may create the account-wide `ar2p-monthly` budget | Q-BUDGET-OWNER |
+
+## Answered
+
+None yet in this repo. (Planning-pack history: Q-NAME and Q-NS were decided Nov 30; see
+[ADR 003](adr/003-names-and-namespace.md).)

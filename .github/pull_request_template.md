@@ -4,7 +4,8 @@
 -
 
 ## Spec
-<!-- Link to the spec / decision / plan (docs/specs/…, docs/decisions/NNN-…). "N/A — <reason>" for trivial PRs. -->
+<!-- Link the feature doc (docs/features/…) and ADR (docs/adr/NNN-…) this PR follows, and the user stories (US-NN)
+     it implements. "N/A — <reason>" for trivial PRs. -->
 
 ## How to verify
 <!--
@@ -30,7 +31,8 @@ Check pasted logs for keys, Authorization headers and unmasked phones first.
 ## Completeness
 <!-- Delete rows that don't apply. Full table: docs/conventions/definition-of-done.md -->
 
-- [ ] Docs updated (`docs/*.md` describing this surface); new unknowns in `docs/OPEN_QUESTIONS.md`
+- [ ] Docs updated per `.claude/rules/docs.md` (feature doc + Status, user stories, ADR, architecture); new unknowns in
+      `docs/open-questions.md`
 - [ ] Idempotency considered: what happens if this runs twice, and a test proves it
 - [ ] No secrets or real phone numbers in the diff; logs structured, phones masked `55******78`
 - [ ] Pey/Shopify fields verified against `spec/pey-openapi.json` / the pinned API version (contract tests)
