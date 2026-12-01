@@ -186,4 +186,4 @@ def instrument_phone(ctx: Ctx, body: dict[str, Any]) -> str:
         or not re.fullmatch(r"[0-9]{10}", phone)
     ):
         raise BusinessError("payment_failed", "El celular CoDi debe tener 10 dígitos.", path="$.payment")
-    return normalize_phone(phone)
+    return str(normalize_phone(phone))  # str(): ar2p types as Any in CI (Q-AR2P-DEP)
