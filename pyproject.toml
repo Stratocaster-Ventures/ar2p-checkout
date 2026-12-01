@@ -41,6 +41,10 @@ strict = true
 packages = ["ar2p_checkout"]
 mypy_path = "app"
 
+[[tool.mypy.overrides]]
+module = ["boto3", "botocore.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests", "infra/tests"]
 pythonpath = ["app", "infra"]
