@@ -132,3 +132,10 @@ def test_agent_text_cannot_add_shopify_search_filters(text: Any, expected: str) 
 
 def test_catalog_limit_is_capped(world: World) -> None:
     assert call(world, api.SEARCH, {"query": "taza", "pagination": {"limit": 50}})[0] == 400
+
+
+def test_shopify_refusing_the_draft_is_a_business_error_not_an_outage(world: World) -> None:
+    status, co = call(world, api.CREATE, checkout_body((world.mug, 1)))
+    world.shopify._errors_for = lambda inp: [{"field": ["lineItems"], "message": "Not enough inventory"}]  # type: ignore[method-assign]
+    status, body = call(world, api.UPDATE, checkout_body((world.mug, 2)), cid=co["id"])
+    assert status == 200 and body["messages"][0]["code"] == "item_unavailable"

@@ -32,6 +32,7 @@ from ar2p_checkout import payment, worker
 from ar2p_checkout.shopify_admin import ShopifyError
 from ar2p_checkout.shops import Shop, ShopNotFound
 from ar2p_checkout.ucp import catalog, checkouts
+from ar2p_checkout.ucp.admin import DraftRejected
 from ar2p_checkout.ucp.auth import Platform
 from ar2p_checkout.ucp.common import (
     AR2P_VERSION,
@@ -221,6 +222,17 @@ def route(
         return _error(e.status, e.code, e.content)
     except BusinessError as e:
         return _json(200, {"ucp": {"version": UCP_VERSION, "status": "error"}, "messages": [e.message]})
+    except DraftRejected as e:
+        # Shopify refused the draft (sold out since the reservation lapsed, an address it can't use): the
+        # agent must change the checkout, not retry. The reason is Shopify's userError text, no PII of ours.
+        logger.warning("Draft refused by Shopify", extra={"event": "ucp.draft_rejected", "reason": str(e)})
+        message = {
+            "type": "error",
+            "code": "item_unavailable",
+            "severity": "recoverable",
+            "content": "La tienda rechazó el pedido; revisa productos, cantidades y dirección.",
+        }
+        return _json(200, {"ucp": {"version": UCP_VERSION, "status": "error"}, "messages": [message]})
     except ShopifyError as e:
         # Message carries GraphQL error texts and the status only, never the token (shopify_admin.py).
         logger.error("Shopify Admin call failed", extra={"event": "ucp.shopify_failed", "reason": str(e)})
