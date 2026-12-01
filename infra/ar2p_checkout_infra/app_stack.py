@@ -18,6 +18,7 @@ from aws_cdk import aws_sns as sns
 from aws_cdk import aws_sqs as sqs
 from constructs import Construct
 
+from ar2p_checkout_infra.app_home import AppHome
 from ar2p_checkout_infra.lambda_code import app_code
 
 
@@ -256,6 +257,7 @@ class CheckoutAppStack(cdk.Stack):
                 "EVENTS_TABLE_NAME": events.table_name,
                 "JOBS_QUEUE_URL": jobs.queue_url,
                 "SHOPIFY_CLIENT_SECRET_NAME": client_secret.secret_name,
+                "SHOPS_TABLE_NAME": self.shops.table_name,
                 "POWERTOOLS_SERVICE_NAME": "shopify-webhooks",
                 "STAGE": stage,
             },
@@ -269,6 +271,7 @@ class CheckoutAppStack(cdk.Stack):
         events.grant(webhooks_fn, "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem")
         jobs.grant_send_messages(webhooks_fn)
         client_secret.grant_read(webhooks_fn)
+        self.shops.grant(webhooks_fn, "dynamodb:UpdateItem")  # app/uninstalled: REMOVE only, so no KMS
 
         api = apigw.HttpApi(self, "HttpApi", create_default_stage=False)
         apigw.HttpStage(
@@ -285,3 +288,12 @@ class CheckoutAppStack(cdk.Stack):
             integration=integrations.HttpLambdaIntegration("ShopifyWebhooksIntegration", webhooks_fn),
         )
         cdk.CfnOutput(self, "ShopifyWebhooksUrl", value=f"{api.api_endpoint}/shopify/webhooks")
+        AppHome(
+            self,
+            "AppHome",
+            stage=stage,
+            api=api,
+            shops=self.shops,
+            secrets_key=self.secrets_key,
+            client_secret=client_secret,
+        )

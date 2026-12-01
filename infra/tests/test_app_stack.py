@@ -101,17 +101,26 @@ def test_pitr_and_retain_on_prod_only(dev: Template, prod: Template) -> None:
             assert replica["PointInTimeRecoverySpecification"] == {"PointInTimeRecoveryEnabled": on}
 
 
-def test_secrets_key_rotates_and_nobody_can_use_it_yet(dev: Template, prod: Template) -> None:
+def test_secrets_key_rotates_and_only_app_home_can_use_it(dev: Template, prod: Template) -> None:
     dev.has_resource_properties("AWS::KMS::Alias", {"AliasName": "alias/ar2p-checkout-dev-secrets"})
     for template, policy in ((prod, "Retain"), (dev, "Delete")):
         (key,) = template.find_resources("AWS::KMS::Key").values()
         assert key["DeletionPolicy"] == policy
         assert key["Properties"]["EnableKeyRotation"] is True
         # Root only administers the key; crypto ops need an explicit key-policy grant per Lambda.
-        (stmt,) = key["Properties"]["KeyPolicy"]["Statement"]
+        root, app_home = key["Properties"]["KeyPolicy"]["Statement"]
         crypto = {"kms:*", "kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey", "kms:GenerateDataKey*"}
-        assert not crypto & set(stmt["Action"])
-        # No identity policy mentions KMS yet.
+        assert not crypto & set(root["Action"])
+        assert sorted(app_home["Action"]) == ["kms:Decrypt", "kms:Encrypt"]
+        assert app_home["Principal"]["AWS"]["Fn::GetAtt"][0] == _role_logical_id(template, "AppHomeFunction")
+        assert app_home["Condition"]["ForAllValues:StringEquals"] == {
+            "kms:EncryptionContextKeys": ["shop", "attr"]
+        }
+        assert app_home["Condition"]["Null"] == {
+            "kms:EncryptionContext:shop": "false",
+            "kms:EncryptionContext:attr": "false",
+        }
+        # No identity policy mentions KMS: the key policy is the only grant.
         kms = [
             s
             for s in _identity_statements(template)
@@ -243,3 +252,38 @@ def test_public_route_is_post_and_throttled(dev: Template) -> None:
         "AWS::ApiGatewayV2::Stage",
         {"DefaultRouteSettings": {"ThrottlingRateLimit": 50, "ThrottlingBurstLimit": 100}},
     )
+
+
+def test_app_home_routes_and_least_privilege(dev: Template) -> None:
+    for route in ("GET /app", "GET /app/{proxy+}", "GET /auth/patch-id-token"):
+        dev.has_resource_properties("AWS::ApiGatewayV2::Route", {"RouteKey": route})
+    dev.has_resource_properties(
+        "AWS::Lambda::Function",
+        {"Handler": "ar2p_checkout.app_home.handler", "Timeout": 10, "Runtime": "python3.12"},
+    )
+    role = _role_logical_id(dev, "AppHomeFunction")
+    (policy,) = [
+        p["Properties"]["PolicyDocument"]["Statement"]
+        for p in dev.find_resources("AWS::IAM::Policy").values()
+        if {"Ref": role} in p["Properties"]["Roles"]
+    ]
+    actions = sorted(a for stmt in policy for a in _as_list(stmt["Action"]))
+    assert actions == [
+        "dynamodb:GetItem",
+        "dynamodb:UpdateItem",
+        "secretsmanager:DescribeSecret",
+        "secretsmanager:GetSecretValue",
+    ]
+
+
+def test_webhooks_lambda_can_only_update_shops(dev: Template) -> None:
+    """app/uninstalled removes the secret attributes; it never reads or decrypts them."""
+    role = _role_logical_id(dev, "ShopifyWebhooksServiceRole")
+    statements = [
+        stmt
+        for p in dev.find_resources("AWS::IAM::Policy").values()
+        if {"Ref": role} in p["Properties"]["Roles"]
+        for stmt in p["Properties"]["PolicyDocument"]["Statement"]
+    ]
+    shops = [s for s in statements if "Shops" in json.dumps(s["Resource"])]
+    assert [s["Action"] for s in shops] == ["dynamodb:UpdateItem"]
