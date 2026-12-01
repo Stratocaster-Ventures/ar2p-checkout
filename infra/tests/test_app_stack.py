@@ -77,7 +77,7 @@ def _keys(key_schema: list[dict[str, str]]) -> tuple[str, ...]:
             },
             None,
         ),
-        ("Checkouts", "checkoutId", {"byShop": ("shop",)}, "expiresAt"),
+        ("Checkouts", "checkoutId", {"byShop": ("shop",)}, "ttl"),
     ],
 )
 def test_table_keys_and_gsis(
@@ -202,6 +202,8 @@ def test_alarms_notify_alerts_topic(dev: Template, prod: Template) -> None:
 
 def test_budget_on_prod_only(dev: Template, prod: Template) -> None:
     dev.resource_count_is("AWS::Budgets::Budget", 0)
+    (policy,) = prod.find_resources("AWS::SNS::TopicPolicy")
+    prod.has_resource("AWS::Budgets::Budget", {"DependsOn": [policy]})
     prod.has_resource_properties(
         "AWS::Budgets::Budget", {"Budget": Match.object_like({"BudgetLimit": {"Amount": 20, "Unit": "USD"}})}
     )

@@ -77,12 +77,14 @@ class CheckoutAppStack(cdk.Stack):
                 "byStateDue": ("state", "expiresAt"),
             },
         )
-        # TTL needs epoch seconds (a Number) in `expiresAt`, unlike Charges' ISO-string `expiresAt`.
-        self.checkouts = table("Checkouts", "checkoutId", ttl="expiresAt", gsis={"byShop": ("shop",)})
+        # TTL is a separate `ttl` (epoch seconds) the app sets to expiresAt + 7 days, like Events, so a
+        # pending charge or late payment never loses its checkout when the UCP session itself expires.
+        self.checkouts = table("Checkouts", "checkoutId", ttl="ttl", gsis={"byShop": ("shop",)})
 
         # One CMK per stage for envelope encryption of per-shop secrets (§3). The account root may only
-        # administer it, not use it, so the key policy alone decides who decrypts. To grant a Lambda later,
-        # add a key-policy statement naming its role (`secrets_key.add_to_resource_policy`):
+        # administer it, not use it, so the key policy plus KMS grants decide who decrypts (`kms:Create*`
+        # includes CreateGrant, so an IAM admin can still grant decrypt). To grant a Lambda later, add a
+        # key-policy statement naming its role (`secrets_key.add_to_resource_policy`):
         # `secrets_key.grant_*` alone only writes an IAM policy, which this key policy does not honor.
         self.secrets_key = kms.Key(
             self,
@@ -207,7 +209,7 @@ class CheckoutAppStack(cdk.Stack):
                     conditions={"StringEquals": {"aws:SourceAccount": self.account}},
                 )
             )
-            budgets.CfnBudget(
+            budget = budgets.CfnBudget(
                 self,
                 "MonthlyBudget",
                 budget=budgets.CfnBudget.BudgetDataProperty(
@@ -233,6 +235,8 @@ class CheckoutAppStack(cdk.Stack):
                     for kind, threshold in (("ACTUAL", 80), ("FORECASTED", 100))
                 ],
             )
+            # The first prod deploy must not create the budget before budgets.amazonaws.com may publish.
+            budget.node.add_dependency(alerts.node.find_child("Policy"))
 
         client_secret = secretsmanager.Secret.from_secret_name_v2(
             self, "ShopifyClientSecret", f"/{stage}/ar2p-checkout/shopify-client-secret"
