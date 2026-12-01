@@ -104,6 +104,10 @@ def start_charge(deps: Deps, shop_domain: str, order_id: str, payload_gateways: 
         return
 
     now = deps.now()
+    existing = deps.repo.head(shop.shop, order_id)
+    if existing is not None:  # a redelivery: don't spend another numRef
+        push_charge(deps, shop, order, existing.charge_id)
+        return
     charge = deps.repo.create(
         Charge(
             charge_id=uuid.uuid4().hex,

@@ -10,7 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import cache
 from typing import Any
@@ -59,7 +59,9 @@ def shopify_token(shop: Shop) -> SecretStr:
 
 def _schedule_expiry(charge: Charge) -> None:
     assert charge.expires_at is not None
-    at = (charge.expires_at + EXPIRY_GRACE).astimezone(UTC)
+    due = (charge.expires_at + EXPIRY_GRACE).astimezone(UTC)
+    # Scheduler takes whole seconds: round up so the check never fires before the deadline (TooEarly).
+    at = due.replace(microsecond=0) + timedelta(seconds=1 if due.microsecond else 0)
     client = boto3.client("scheduler", config=_AWS_CONFIG)
     with contextlib.suppress(client.exceptions.ConflictException):  # a redelivery already created it
         client.create_schedule(
@@ -122,9 +124,10 @@ def dispatch(deps: payment.Deps, msg: dict[str, Any]) -> None:
     elif kind == "EXPIRY_CHECK":
         payment.expiry_check(deps, msg["chargeId"])
     elif kind == "SWEEP":
-        if payment.sweep(deps):
-            # surfaces in the Lambda's error metric; the next tick retries anyway
-            raise payment.RetryLater("some sweep steps failed")
+        failures = payment.sweep(deps)
+        if failures:
+            # No retry: the next 5-min tick is the retry. Counted for alarms instead of going to the DLQ.
+            metrics.add_metric(name="SweepFailures", unit=MetricUnit.Count, value=failures)
     else:
         logger.error("Unknown job type", extra={"event": "job.unknown", "jobType": kind})
 

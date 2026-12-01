@@ -195,7 +195,7 @@ def test_alarms_notify_alerts_topic(dev: Template, prod: Template) -> None:
         (topic,) = template.find_resources("AWS::SNS::Topic")
         template.resource_count_is("AWS::SNS::Subscription", 0)  # Jose subscribes after deploy
         alarms = template.find_resources("AWS::CloudWatch::Alarm").values()
-        assert len(alarms) == 3  # DLQ, ChargeNeedsAttention, worker errors
+        assert len(alarms) == 4  # DLQ, ChargeNeedsAttention, worker errors, sweep failures
         for alarm in alarms:
             assert alarm["Properties"]["AlarmActions"] == [{"Ref": topic}]
     dev.has_resource_properties(
@@ -275,7 +275,7 @@ def test_worker_consumes_jobs_with_partial_batch_failures(dev: Template) -> None
     )
     dev.has_resource_properties(
         "AWS::Lambda::EventSourceMapping",
-        {"BatchSize": 5, "FunctionResponseTypes": ["ReportBatchItemFailures"]},
+        {"BatchSize": 1, "FunctionResponseTypes": ["ReportBatchItemFailures"]},
     )
     dev.has_resource_properties("AWS::SQS::Queue", {"VisibilityTimeout": 360})
 

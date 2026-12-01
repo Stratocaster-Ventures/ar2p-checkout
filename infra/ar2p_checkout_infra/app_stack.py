@@ -338,7 +338,8 @@ class CheckoutAppStack(cdk.Stack):
             log_group=log_group("WorkerLogs"),
         )
         worker_fn.add_event_source(
-            lambda_event_sources.SqsEventSource(jobs, batch_size=5, report_batch_item_failures=True)
+            # One record per invocation: a push must never share the 60 s budget with other work (ADR 008).
+            lambda_event_sources.SqsEventSource(jobs, batch_size=1, report_batch_item_failures=True)
         )
         worker_fn.role.add_managed_policy(self.schedule_writer)  # type: ignore[union-attr]
         self.charges.grant(
@@ -399,6 +400,22 @@ class CheckoutAppStack(cdk.Stack):
             self,
             "WorkerErrors",
             metric=worker_fn.metric_errors(period=cdk.Duration.minutes(5)),
+            threshold=0,
+            comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+            evaluation_periods=1,
+            treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
+        ).add_alarm_action(alert_action)
+        # The sweeper retries on its next tick, so its failures are a metric, not Lambda errors.
+        cloudwatch.Alarm(
+            self,
+            "SweepFailures",
+            metric=cloudwatch.Metric(
+                namespace=f"AR2PCheckout/{stage}",
+                metric_name="SweepFailures",
+                dimensions_map={"service": "worker"},
+                statistic="Sum",
+                period=cdk.Duration.minutes(15),
+            ),
             threshold=0,
             comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
             evaluation_periods=1,

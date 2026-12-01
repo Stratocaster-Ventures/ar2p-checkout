@@ -243,3 +243,10 @@ def test_poll_with_an_unreadable_amount_needs_attention(world: World) -> None:
     world.clock.advance(seconds=391)
     payment.expiry_check(world.deps, world.charge().charge_id)
     assert world.charge().state is State.NEEDS_ATTENTION and world.admin.mark_calls == 0
+
+
+def test_redelivered_order_does_not_spend_a_num_ref(world: World) -> None:
+    create(world)
+    create(world)
+    shop = world.repo._shops.get_item(Key={"shop": SHOP})["Item"]
+    assert shop["numRefSeq"] == 1
