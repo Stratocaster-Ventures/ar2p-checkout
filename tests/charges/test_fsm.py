@@ -39,6 +39,11 @@ SPEC_EDGES = {
     (S.EXPIRED, E.AMOUNT_MISMATCH, S.NEEDS_ATTENTION),
     (S.SUPERSEDED, E.AMOUNT_MISMATCH, S.NEEDS_ATTENTION),
     (S.NEEDS_ATTENTION, E.REFUND_RECORDED, S.REFUNDED_MANUAL),
+    # review of PR #3: a push with an unconfirmed outcome can still be paid → a human looks at it
+    (S.CREATED, E.PAYMENT_RECEIVED, S.NEEDS_ATTENTION),
+    (S.CREATED, E.AMOUNT_MISMATCH, S.NEEDS_ATTENTION),
+    (S.FAILED, E.PAYMENT_RECEIVED, S.NEEDS_ATTENTION),
+    (S.FAILED, E.AMOUNT_MISMATCH, S.NEEDS_ATTENTION),
 }
 ALLOWED = {(s, e): d for s, e, d in SPEC_EDGES}
 FORBIDDEN = sorted(set(product(State, Event)) - ALLOWED.keys() - fsm.REPLAYS)
@@ -147,6 +152,31 @@ def test_expiry_waits_for_grace_period() -> None:
     with pytest.raises(TooEarly):
         fsm.apply(c, E.EXPIRY_CONFIRMED, c.expires_at + timedelta(seconds=29))
     assert fsm.apply(c, E.EXPIRY_CONFIRMED, c.expires_at + timedelta(seconds=30)).state is S.EXPIRED
+
+
+@pytest.mark.parametrize("state", [S.CREATED, S.FAILED])
+@pytest.mark.parametrize("amount", [64900, 1])
+def test_payment_on_unconfirmed_push_needs_attention(state: State, amount: int) -> None:
+    c = charge(state)
+    c = fsm.apply(c, fsm.payment_event(c, amount), T0)
+    assert c.state is S.NEEDS_ATTENTION and c.paid_at == T0
+    assert c.error in {"payment_on_unconfirmed_request", "amount_mismatch"}
+    with pytest.raises(ForbiddenTransition):
+        fsm.apply(c, E.ORDER_MARKED_PAID, T0)
+
+
+@pytest.mark.parametrize(
+    "state", [S.PAID, S.SETTLED, S.SUPERSEDED, S.EXPIRED, S.FAILED, S.NEEDS_ATTENTION, S.REFUNDED_MANUAL]
+)
+def test_expiry_timer_after_requested_is_a_noop(state: State) -> None:
+    c = charge(state)
+    assert fsm.apply(c, E.EXPIRY_CONFIRMED, T0) is c  # even before expires_at: never TooEarly, never raises
+    assert fsm.apply(c, E.EXPIRY_CONFIRMED, T0 + timedelta(days=1)) is c
+
+
+def test_naive_now_is_rejected() -> None:
+    with pytest.raises(ValueError, match="timezone"):
+        fsm.apply(charge(S.REQUESTED), E.PAYMENT_RECEIVED, datetime(2026, 12, 1, 12, 0))  # noqa: DTZ001
 
 
 def test_late_payment_after_expiry_is_honored() -> None:

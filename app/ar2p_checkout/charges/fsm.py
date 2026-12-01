@@ -24,7 +24,9 @@ class State(StrEnum):
 class Event(StrEnum):
     PUSH_ACCEPTED = "PUSH_ACCEPTED"  # POST /codi/pn 200
     PUSH_REJECTED = "PUSH_REJECTED"  # Pey 4xx
-    PUSH_RETRYABLE = "PUSH_RETRYABLE"  # Pey 429/5xx
+    # Only a clean 429/503 (Pey rejected the request; PEY_API.md §11). A timeout, reset or other 5xx is
+    # `PeyOutcomeUnknown` in the Pey client: no event, the charge stays CREATED and must not be re-pushed.
+    PUSH_RETRYABLE = "PUSH_RETRYABLE"
     PAYMENT_RECEIVED = "PAYMENT_RECEIVED"  # webhook codi.pn.payment_received or poll PAID, amount matches
     AMOUNT_MISMATCH = "AMOUNT_MISMATCH"  # payment arrived with a different amount
     EXPIRY_CONFIRMED = "EXPIRY_CONFIRMED"  # expires_at + 30 s passed and poll still PENDING
@@ -46,6 +48,12 @@ TRANSITIONS: dict[tuple[State, Event], State] = {
     (S.REQUESTED, E.AMOUNT_MISMATCH): S.NEEDS_ATTENTION,
     (S.EXPIRED, E.AMOUNT_MISMATCH): S.NEEDS_ATTENTION,
     (S.SUPERSEDED, E.AMOUNT_MISMATCH): S.NEEDS_ATTENTION,
+    # A push whose outcome we never confirmed (CREATED after PeyOutcomeUnknown, FAILED after a 5xx Pey
+    # actually processed) can still be paid: the money moved, but never auto-mark an unconfirmed push paid.
+    (S.CREATED, E.PAYMENT_RECEIVED): S.NEEDS_ATTENTION,
+    (S.CREATED, E.AMOUNT_MISMATCH): S.NEEDS_ATTENTION,
+    (S.FAILED, E.PAYMENT_RECEIVED): S.NEEDS_ATTENTION,
+    (S.FAILED, E.AMOUNT_MISMATCH): S.NEEDS_ATTENTION,
     (S.REQUESTED, E.EXPIRY_CONFIRMED): S.EXPIRED,
     (S.REQUESTED, E.SUPERSEDED): S.SUPERSEDED,
     (S.PAID, E.ORDER_MARKED_PAID): S.SETTLED,
@@ -55,16 +63,20 @@ TRANSITIONS: dict[tuple[State, Event], State] = {
 
 _PAYMENT_EVENTS = (E.PAYMENT_RECEIVED, E.AMOUNT_MISMATCH)
 _POST_PAYMENT = (S.PAID, S.SETTLED, S.NEEDS_ATTENTION, S.REFUNDED_MANUAL)
+# The expiry timer fires for every pushed charge; once it is no longer REQUESTED the timer has nothing to do.
+_PAST_REQUESTED = (S.PAID, S.SETTLED, S.SUPERSEDED, S.FAILED, S.NEEDS_ATTENTION, S.REFUNDED_MANUAL)
 
-# Redelivered events: no write, no side effect. An event that already moved the charge to `dst` arriving again
-# at `dst`, plus any payment notice once the charge is past payment (duplicate/out-of-order webhook or poll).
+# Redelivered or overtaken events: no write, no side effect. An event that already moved the charge to
+# `dst` arriving again at `dst`; any payment notice once the charge is past payment (duplicate/out-of-order
+# webhook or poll); the expiry timer on a charge that already left REQUESTED.
 REPLAYS: frozenset[tuple[State, Event]] = frozenset(
     {(dst, ev) for (src, ev), dst in TRANSITIONS.items() if src != dst}
     | {(st, ev) for st in _POST_PAYMENT for ev in _PAYMENT_EVENTS}
+    | {(st, E.EXPIRY_CONFIRMED) for st in _PAST_REQUESTED}
 )
 assert not REPLAYS & TRANSITIONS.keys()
 
-TERMINAL = frozenset({S.SETTLED, S.FAILED, S.REFUNDED_MANUAL})
+TERMINAL = frozenset({S.SETTLED, S.REFUNDED_MANUAL})  # FAILED is not: a late payment can still arrive
 MAX_PUSH_ATTEMPTS = 3
 MAX_AMOUNT_CENTAVOS = 100_000_000  # /codi/pn max: 1,000,000 MXN
 EXPIRY_GRACE = timedelta(seconds=30)
@@ -157,6 +169,8 @@ def apply(charge: Charge, event: Event, now: datetime, **fields: Any) -> Charge:
     `fields` carries event data: PUSH_ACCEPTED needs `pey_transaction_id`, `codi_id`, `expires_at`;
     PUSH_REJECTED may carry `error`; SUPERSEDED needs `superseded_by`.
     """
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
     if is_replay(charge.state, event):
         return charge
     if event is E.PUSH_RETRYABLE and charge.attempt + 1 >= MAX_PUSH_ATTEMPTS:
@@ -167,7 +181,8 @@ def apply(charge: Charge, event: Event, now: datetime, **fields: Any) -> Charge:
     stamps: dict[Event, dict[str, Any]] = {
         E.PUSH_ACCEPTED: {"requested_at": now},
         E.PUSH_RETRYABLE: {"attempt": charge.attempt + 1},
-        E.PAYMENT_RECEIVED: {"paid_at": now},
+        E.PAYMENT_RECEIVED: {"paid_at": now}
+        | ({"error": "payment_on_unconfirmed_request"} if new_state is S.NEEDS_ATTENTION else {}),
         E.AMOUNT_MISMATCH: {"paid_at": now, "error": "amount_mismatch"},
         E.ORDER_MARKED_PAID: {"settled_at": now},
         E.ORDER_ALREADY_CLOSED: {"error": "order_already_closed"},

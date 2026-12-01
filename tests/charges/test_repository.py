@@ -1,6 +1,6 @@
 """ChargeRepository against real DynamoDB semantics: moto always, DynamoDB Local when it's up."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from botocore.exceptions import ClientError
@@ -188,6 +188,54 @@ def test_crash_after_mark_paid_resumes_without_second_call(repo: ChargeRepositor
     later = T0 + SETTLE_LEASE + timedelta(seconds=1)
     assert repo.settle(c.charge_id, later, order.read, order.mark_paid).state is State.SETTLED
     assert order.marked == [c.charge_id]
+
+
+def test_payment_on_unconfirmed_push_never_marks_paid(repo: ChargeRepository) -> None:
+    repo.create(new_charge())  # push outcome unknown: still CREATED
+    out = repo.record_payment("01CHARGE1", 64900, T0)
+    assert out.charge.state is State.NEEDS_ATTENTION
+    order = Order()
+    assert repo.settle("01CHARGE1", T0, order.read, order.mark_paid).state is State.NEEDS_ATTENTION
+    assert order.marked == []
+
+
+def test_expiry_timer_on_paid_charge_is_a_noop(repo: ChargeRepository) -> None:
+    c = requested(repo)
+    repo.record_payment(c.charge_id, 64900, T0)
+    out = repo.apply(c.charge_id, Event.EXPIRY_CONFIRMED, EXP + timedelta(seconds=30))
+    assert out.changed is False and out.charge.state is State.PAID
+
+
+def test_settle_takes_the_lease_before_reading_the_order(repo: ChargeRepository) -> None:
+    c = requested(repo)
+    repo.record_payment(c.charge_id, 64900, T0)
+    seen: list[object] = []
+
+    def read(ch: Charge) -> OrderStatus:
+        seen.append(repo._head_item(ch.shop, ch.order_id).get("settledBy"))  # type: ignore[union-attr]
+        return OrderStatus.OPEN
+
+    repo.settle(c.charge_id, T0, read, Order().mark_paid)
+    assert seen == [c.charge_id]
+
+
+def test_times_stored_in_utc_and_lease_as_epoch_number(repo: ChargeRepository) -> None:
+    cdmx = timezone(timedelta(hours=-6))
+    repo.create(Charge("TZ", SHOP, "2002", 100, created_at=T0.astimezone(cdmx)))
+    item = repo._charges.get_item(Key={"chargeId": "TZ"})["Item"]
+    assert item["createdAt"] == "2026-12-01T12:00:00+00:00"
+    assert repo.get("TZ").created_at == T0
+    repo.apply("TZ", Event.PUSH_ACCEPTED, T0, pey_transaction_id="t", codi_id="k", expires_at=EXP)
+    repo.record_payment("TZ", 100, T0)
+    repo.settle("TZ", T0.astimezone(cdmx), Order().read, Order().mark_paid)
+    head = repo._head_item(SHOP, "2002")
+    assert head is not None
+    assert head["settleLeaseUntil"] == int(T0.timestamp()) + 60
+
+
+def test_naive_datetime_rejected(repo: ChargeRepository) -> None:
+    with pytest.raises(ValueError, match="timezone"):
+        repo.create(Charge("N", SHOP, "3003", 100, created_at=datetime(2026, 12, 1)))  # noqa: DTZ001
 
 
 def test_resend_supersedes_and_moves_head(repo: ChargeRepository) -> None:

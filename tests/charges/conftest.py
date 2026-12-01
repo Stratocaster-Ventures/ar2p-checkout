@@ -87,6 +87,8 @@ def local_ddb() -> Iterator[Any]:
     try:
         ddb.meta.client.list_tables(Limit=1)
     except (BotoCoreError, ClientError) as e:
+        if os.environ.get("CI"):
+            pytest.fail(f"DynamoDB Local must run in CI (service on {LOCAL_URL}): {type(e).__name__}")
         pytest.skip(f"DynamoDB Local not reachable at {LOCAL_URL}: {type(e).__name__}")
     prefix = f"{BRANCH_PREFIX}-{uuid.uuid4().hex[:8]}"
     names = create_tables(ddb, prefix)

@@ -13,7 +13,7 @@ from __future__ import annotations
 import dataclasses
 import os
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, NamedTuple
 
@@ -51,7 +51,15 @@ _ATTRS = {v: k for k, v in _FIELDS.items()}
 
 
 def _dump(name: str, value: Any) -> Any:
-    return value.isoformat() if isinstance(value, datetime) else str(value) if name == "state" else value
+    if isinstance(value, datetime):
+        return _utc(value).isoformat()  # one offset, so stored strings sort chronologically (byStateDue)
+    return str(value) if name == "state" else value
+
+
+def _utc(t: datetime) -> datetime:
+    if t.tzinfo is None:
+        raise ValueError("datetimes must be timezone-aware")
+    return t.astimezone(UTC)
 
 
 def _to_item(c: Charge) -> dict[str, Any]:
@@ -239,14 +247,15 @@ class ChargeRepository:
         try:
             out = self._charges.update_item(
                 Key=key,
+                # lease as epoch seconds (a number), so the comparison is numeric, not lexicographic
                 UpdateExpression="SET settledBy = :me, settleLeaseUntil = :until",
                 ConditionExpression=(
                     "attribute_not_exists(settledBy) OR (settledBy = :me AND settleLeaseUntil < :now)"
                 ),
                 ExpressionAttributeValues={
                     ":me": charge.charge_id,
-                    ":now": now.isoformat(),
-                    ":until": (now + SETTLE_LEASE).isoformat(),
+                    ":now": int(_utc(now).timestamp()),
+                    ":until": int((_utc(now) + SETTLE_LEASE).timestamp()),
                 },
                 ReturnValues="ALL_OLD",
             )
@@ -277,8 +286,8 @@ class ChargeRepository:
             return charge
         if charge.state is not State.PAID:
             raise fsm.ForbiddenTransition(charge.state, Event.ORDER_MARKED_PAID)
-        order = read_order_status(charge)
-        decision = fsm.settlement_decision(self._claim(charge, now), order)
+        claim = self._claim(charge, now)  # before reading the order: only the lease holder reads and marks it
+        decision = fsm.settlement_decision(claim, read_order_status(charge))
         if decision is Decision.MARK_PAID:
             mark_paid(charge)
         event = (
