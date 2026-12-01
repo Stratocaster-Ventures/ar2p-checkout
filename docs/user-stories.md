@@ -50,12 +50,12 @@ As a merchant, I see every CoDi charge and act on the ones that need me.
 
 ## Shopper
 
-**US-10 Pay with CoDi at checkout** · [codi-checkout-payment](features/codi-checkout-payment.md) · planned
+**US-10 Pay with CoDi at checkout** · [codi-checkout-payment](features/codi-checkout-payment.md) · in PR #7
 As a shopper, I choose "Pagar con CoDi (pey)" and get a payment request on my phone.
 - Given an MXN order with that method and a valid 10-digit phone, when I place it, then a CoDi request from the store
   for the exact total reaches my bank app, and the Thank-you page shows **Revisa tu celular** with a countdown.
 
-**US-11 My order turns paid by itself** · [codi-checkout-payment](features/codi-checkout-payment.md) · planned
+**US-11 My order turns paid by itself** · [codi-checkout-payment](features/codi-checkout-payment.md) · in PR #7
 As a shopper, once I approve in my bank app, the store knows I paid.
 - Given I approve the request, when Pey confirms it, then the order is marked Paid in Shopify and the Thank-you page
   shows **Pagado ✓** with the folio.
@@ -69,7 +69,7 @@ As a shopper without a valid phone on the order, I enter it on the Thank-you pag
 - Nobody else can trigger requests for my order: the backend checks the shop, order age (< 60 min), gateway, unpaid
   state and ≤ 3 sends.
 
-**US-13 Resend when the request expires** · [codi-checkout-payment](features/codi-checkout-payment.md) · planned
+**US-13 Resend when the request expires** · [codi-checkout-payment](features/codi-checkout-payment.md) · expiry in PR #7; resend planned
 As a shopper who missed the request, I can ask for a new one.
 - Given no approval by the deadline, then the block shows **La solicitud venció** · "No se realizó ningún cargo." and
   **Reenviar solicitud**.
@@ -86,6 +86,7 @@ As a shopper, I'm not asked to pay twice and a double payment is caught.
 - Given at most one active request per order, then I never get two live requests for one order.
 - Given I somehow pay twice, or pay a different amount, then the order isn't marked paid again and the merchant sees
   it in *Requieren atención*.
+- Given the store's worker crashes in the middle of sending my request, then it never sends me a second one.
 
 ## Operator
 
