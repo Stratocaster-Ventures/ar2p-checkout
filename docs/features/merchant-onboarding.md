@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | Install by token exchange, app home skeleton, token refresh and `app/uninstalled`: shipped (PR #6, 2026-12-01). *Conecta pey* (wizard steps 1–2: Pey key + webhook secret): in PR (feat/pey-key-setup). Wizard steps 3–6, progress bar, Cobros, Requieren atención and Ajustes pages: planned. |
 | **Code** | `app/ar2p_checkout/app_home.py` (`GET /app*`, `POST /app/api/pey`, `GET /auth/patch-id-token`), `app/ar2p_checkout/pey_setup.py` (validate, live key check, encrypted save), `app/ar2p_checkout/shop_tokens.py` (install, refresh, uninstall writes), `app/ar2p_checkout/shopify_webhooks.py` (`app/uninstalled`); spike [S02](../spikes/S02-install-token-exchange.md); other pages planned |
-| **Related** | [reference/shopify.md §1, §3, §8, §9](../reference/shopify.md); [ADR 002](../adr/002-each-merchant-uses-its-own-pey-key.md); US-01 to US-06, US-30; Q-SHOP-MANUAL, Q-PCD, Q-ALLOWLIST, Q-SHOP-MULTIAPP-HMAC, Q-UNINSTALL-SKEW, Q-CLIENT-ID-CONFIG, Q-EXCHANGE-429, Q-REFRESH-ROTATION, Q-PEY-KEY-FORMAT, Q-PEY-KEY-UNVERIFIED, Q-PEY-NOT-CONFIGURED-RESEND |
+| **Related** | [reference/shopify.md §1, §3, §8, §9](../reference/shopify.md); [ADR 002](../adr/002-each-merchant-uses-its-own-pey-key.md); US-01 to US-06, US-30; Q-SHOP-MANUAL, Q-PCD, Q-ALLOWLIST, Q-SHOP-MULTIAPP-HMAC, Q-UNINSTALL-SKEW, Q-CLIENT-ID-CONFIG, Q-EXCHANGE-429, Q-REFRESH-ROTATION, Q-PEY-KEY-FORMAT, Q-PEY-NOT-CONFIGURED-RESEND; [ADR 010](../adr/010-live-pey-outside-prod-by-opt-in.md) |
 
 The merchant installs the app from a custom install link, connects their own Pey key, sets up the manual payment
 method, proves it works with a $0.01 self-test, and then watches charges.
@@ -48,11 +48,11 @@ ship as one *Conecta pey* section on the app home (in PR):
 - **Validation** (after trimming): key = 8–512 printable ASCII characters, no whitespace (Pey documents no key
   format, so no prefix check; Q-PEY-KEY-FORMAT); secret = `whsec_` + 1–500 printable ASCII characters. Anything
   invalid → 400 with a Spanish message, nothing saved (one bad field fails the whole save).
-- **Live key check** only where the worker's own client is allowed to reach live Pey (`STAGE=prod`):
+- **Live key check** only where the worker's own client may reach live Pey (`pey_setup.pey_live()`: `STAGE=prod`,
+  or a non-prod stage deployed with `-c peyLive=true`, [ADR 010](../adr/010-live-pey-outside-prod-by-opt-in.md)):
   `GET /transaction/api-key` through `ar2p`'s `PeyClient` (moves no money). Pey 401/403 → 400 "pey rechazó la
-  llave…"; any other failure → 503; nothing saved either way. Outside prod the client refuses the live API, so the
-  key is saved with `peyKeyVerified = false` and the page says "Se verificará con la prueba de $0.01"
-  (Q-PEY-KEY-UNVERIFIED).
+  llave…"; any other failure → 503; nothing saved either way. Otherwise (dev without the opt-in) the key is saved
+  with `peyKeyVerified = false` and the page says "Se verificará con la prueba de $0.01".
 - **Storage.** One conditional `UpdateItem` on the `Shops` row, only while `status = ACTIVE` (else 409; a shop
   that never installed gets no row): `peyApiKey`† and/or `peyWebhookSecret`† (KMS `Encrypt`, context
   `{shop, attr}`, `shop_tokens.encrypt`), and with a key `peyKeyLast4`, `peyKeyVerified`; always
@@ -98,7 +98,7 @@ planned.
 |------|--------------|
 | Malformed key or webhook secret | 400 with a Spanish message; nothing saved (also when only one field is bad) |
 | Invalid or revoked Pey key (prod) | `GET /transaction/api-key` answers 401/403 → 400; Pey down or other error → 503; nothing saved |
-| Key saved outside prod | Saved with `peyKeyVerified = false`; the $0.01 self-test (step 5) is the first real check |
+| Key saved on dev without `peyLive` | Saved with `peyKeyVerified = false`; the $0.01 self-test (step 5) is the first real check. With `-c peyLive=true` dev checks it like prod |
 | The key is shared with another integration | Pey allows one webhook URL per key: setting ours would cut the other integration off (or vice versa). The copy asks for a dedicated key |
 | Saved twice, or only the secret re-saved | Last write wins; a secret-only save keeps the stored key and its last 4 |
 | Shop `UNINSTALLED` or never installed | 409 "Abre la app de nuevo…"; no write, no row created |
@@ -130,9 +130,9 @@ planned.
 
 | # | Given | When | Then |
 |---|-------|------|------|
-| AC13 | an `ACTIVE` shop, a valid bearer ID token, a well-formed key and `whsec_…` secret, stage ≠ prod | `POST /app/api/pey` | 200; `peyApiKey`/`peyWebhookSecret` KMS-encrypted with `{shop, attr}`; `peyKeyLast4`, `peyKeyVerified = false`, `peyConfiguredAt`; no Pey call; body has only the status strings |
+| AC13 | an `ACTIVE` shop, a valid bearer ID token, a well-formed key and `whsec_…` secret, stage ≠ prod without `peyLive` | `POST /app/api/pey` | 200; `peyApiKey`/`peyWebhookSecret` KMS-encrypted with `{shop, attr}`; `peyKeyLast4`, `peyKeyVerified = false`, `peyConfiguredAt`; no Pey call; body has only the status strings |
 | AC14 | the same request again | `POST /app/api/pey` | 200, same state (last write wins) |
-| AC15 | stage = prod and Pey answers 200 / 401 / other | `POST /app/api/pey` | saved with `peyKeyVerified = true` / 400, nothing saved / 503, nothing saved |
+| AC15 | stage = prod, or dev with `peyLive=true`, and Pey answers 200 / 401 / other | `POST /app/api/pey` | saved with `peyKeyVerified = true` / 400, nothing saved / 503, nothing saved |
 | AC16 | a malformed key or secret, or an empty body | `POST /app/api/pey` | 400 with the Spanish message; row unchanged |
 | AC17 | any of the 9 bad ID tokens of AC3, or `?shop` ≠ `dest` | `POST /app/api/pey` | 401; row unchanged |
 | AC18 | the shop is `UNINSTALLED` or has no row | `POST /app/api/pey` | 409; nothing written |
@@ -140,6 +140,7 @@ planned.
 | AC20 | no `peyApiKey` on the shop | a CoDi `orders/create` job (any number of deliveries) | one transition to `FAILED` (`pey_not_configured`), no push, the job succeeds (no retry) |
 | AC21 | AC20 happened, then a key is saved | a new CoDi order | pushed normally; the earlier charge stays `FAILED` |
 | AC22 | — | `cdk synth` | the app-home role may `kms:Encrypt` `peyApiKey`/`peyWebhookSecret` but has no `kms:Decrypt` for them; route `POST /app/api/pey` exists |
+| AC23 | `-c peyLive=true` on dev without `codiTestPhone` | `cdk synth` | fails; with a phone, worker and app home get `PEY_LIVE=1` + `CODI_TEST_PHONE`, the 0.01 MXN cap stays; prod ignores `peyLive` (ADR 010) |
 
 ## Copy (exact strings)
 
@@ -168,8 +169,8 @@ planned.
   attribute or shop won't decrypt), twice → same state, never echoed; secret-only save keeps the key; the page shows
   the webhook URL, last 4 and "Secreto guardado" only; 11 invalid bodies → 400 and no write; 9 bad ID tokens and a
   mismatched `?shop` → 401; a query `id_token` can't write (405); uninstalled / never installed → 409; logs never
-  contain the key or secret; prod verifies with `GET /transaction/api-key` against `https://pey.test` (200 →
-  verified, 401/403 → 400, 404 → 503, nothing saved); dev makes no HTTP call.
+  contain the key or secret; prod and dev with `PEY_LIVE=1` verify with `GET /transaction/api-key` against
+  `https://pey.test` (200 → verified, 401/403 → 400, 404 → 503, nothing saved); dev without it makes no HTTP call.
 - `tests/payment/test_payment.py`: no Pey key → one `FAILED (pey_not_configured)` transition across redeliveries,
   no push intent; a key saved later serves a new order while the old charge stays `FAILED`.
 - `tests/test_app_home.py` (moto DynamoDB/KMS/Secrets Manager, respx for Shopify): first load exchanges and stores
@@ -182,6 +183,8 @@ planned.
   unknown shop → no row; a failed write → 500 and the retry applies it.
 - `infra/tests/test_app_stack.py`: the key policy grants each role only its attributes (app home: Encrypt on the
   Pey secrets, no Decrypt); the app-home role's DynamoDB and secret grants; the app-home routes exist, including
-  `POST /app/api/pey`.
+  `POST /app/api/pey`; `peyLive` off by default and on prod, env on worker + app home when on, synth fails without
+  `codiTestPhone` or with `pey_base_url` (ADR 010). `tests/payment/test_worker.py`: a dev client with `PEY_LIVE=1`
+  still refuses 0.02 MXN and any phone but `CODI_TEST_PHONE`.
 - Planned: self-test flow against the Pey simulator; pending charges on
   uninstall (E10). UI copy checked against this doc.

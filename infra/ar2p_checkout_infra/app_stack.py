@@ -1,3 +1,4 @@
+import re
 from typing import Any
 
 import aws_cdk as cdk
@@ -22,6 +23,24 @@ from constructs import Construct
 from ar2p_checkout_infra.app_home import AppHome
 from ar2p_checkout_infra.lambda_code import app_code
 from ar2p_checkout_infra.ucp_api import add_ucp_api
+
+
+def pey_live_env(node: Any, stage: str) -> dict[str, str]:
+    """Env for a non-prod stage deployed with `-c peyLive=true` (ADR 010).
+
+    The Pey client may then target the live API, and its non-prod guards stay (0.01 MXN cap, only
+    `CODI_TEST_PHONE` may be charged). `{}` otherwise; prod never needs it (it is live by stage).
+    `codiTestPhone` is passed at deploy time and never committed."""
+    if stage == "prod" or str(node.try_get_context("peyLive")).lower() != "true":
+        return {}
+    phone = str(node.try_get_context("codiTestPhone") or "")
+    if not re.fullmatch(r"\d{10}", phone):
+        raise ValueError(
+            "peyLive=true needs -c codiTestPhone=<10 digits>: the only payer phone allowed outside prod"
+        )
+    if node.try_get_context("pey_base_url"):
+        raise ValueError("peyLive=true and pey_base_url are exclusive: live Pey or a Pey double, not both")
+    return {"PEY_LIVE": "1", "CODI_TEST_PHONE": phone}
 
 
 class CheckoutAppStack(cdk.Stack):
@@ -304,6 +323,7 @@ class CheckoutAppStack(cdk.Stack):
             shops=self.shops,
             secrets_key=self.secrets_key,
             client_secret=client_secret,
+            extra_env=pey_live_env(self.node, stage),
         )
 
         worker_env = self._checkout_payment(
@@ -361,6 +381,7 @@ class CheckoutAppStack(cdk.Stack):
             worker_env["PEY_BASE_URL"] = pey_base_url
         if not prod:
             worker_env["PEY_MAX_LIVE_AMOUNT"] = "0.01"
+        worker_env |= pey_live_env(self.node, stage)  # opt-in live Pey outside prod (ADR 010)
         worker_fn = lambda_.Function(
             self,
             "Worker",

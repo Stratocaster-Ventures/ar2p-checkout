@@ -74,20 +74,25 @@ def parse(body: dict[str, Any]) -> tuple[str | None, str | None]:
     return key, secret
 
 
-def can_verify_live() -> bool:
-    """Same rule as the worker's client (worker.pey_client): only prod may talk to the live Pey API."""
-    return os.environ.get("STAGE") == "prod"
+def pey_live() -> bool:
+    """May this Lambda talk to the live Pey API? Prod, or a non-prod stage deployed with
+    `-c peyLive=true` (`PEY_LIVE=1`, ADR 010). Shared with `worker.pey_client`; the client's non-prod
+    guards apply either way."""
+    return os.environ.get("STAGE") == "prod" or os.environ.get("PEY_LIVE") == "1"
 
 
 def verify_key(key: str) -> None:
     """`GET /transaction/api-key` (moves no money). Raises Problem if Pey refuses the key or fails."""
-    # Imported here: the private `ar2p` library isn't installable in CI (ADR 007); only prod reaches this.
+    # Imported here: the private `ar2p` library isn't installable in CI (ADR 007); only live stages get here.
     from ar2p.pey import PeyClient, PeyError
     from ar2p.pey.client import LIVE_BASE_URL
 
     try:
         with PeyClient(
-            SecretStr(key), base_url=os.environ.get("PEY_BASE_URL", LIVE_BASE_URL), live=True, stage="prod"
+            SecretStr(key),
+            base_url=os.environ.get("PEY_BASE_URL", LIVE_BASE_URL),
+            live=True,
+            stage=os.environ["STAGE"],
         ) as pey:
             pey.list_transactions()
     except PeyError as e:
@@ -134,7 +139,7 @@ def handle(shop: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     try:
         key, secret = parse(body)
         verified = False
-        if key is not None and can_verify_live():
+        if key is not None and pey_live():
             verify_key(key)
             verified = True
         item = save(shop, key, secret, verified)

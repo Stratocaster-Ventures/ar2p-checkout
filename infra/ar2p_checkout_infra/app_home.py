@@ -30,6 +30,7 @@ class AppHome(Construct):
         shops: dynamodb.TableV2,
         secrets_key: kms.Key,
         client_secret: secretsmanager.ISecret,
+        extra_env: dict[str, str] | None = None,
     ) -> None:
         super().__init__(scope, construct_id)
         # The client id is public (it ships in every page's shopify-api-key meta). Set it at deploy:
@@ -52,6 +53,9 @@ class AppHome(Construct):
                 "SHOPIFY_CLIENT_ID": client_id,
                 "POWERTOOLS_SERVICE_NAME": "app-home",
                 "STAGE": stage,
+                # `PEY_LIVE` + `CODI_TEST_PHONE` on a non-prod stage opted into live Pey (ADR 010):
+                # the key form then checks the key with Pey.
+                **(extra_env or {}),
             },
             log_group=logs.LogGroup(
                 self, "Logs", retention=logs.RetentionDays.TWO_WEEKS, removal_policy=cdk.RemovalPolicy.DESTROY

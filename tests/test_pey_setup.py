@@ -215,12 +215,18 @@ def test_logs_never_contain_the_key_or_secret(
 # --- live key check: prod only, against a fake Pey base URL (never api.pey.mx) ---
 
 
-@pytest.fixture
-def prod(installed: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+@pytest.fixture(params=[("prod", None), ("dev", "1")], ids=["prod", "dev-peyLive"])
+def prod(
+    installed: dict[str, Any], monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> dict[str, Any]:
+    """A stage that may reach live Pey: prod, or dev with PEY_LIVE=1 (ADR 010). The base URL is fake."""
     pytest.importorskip(
         "ar2p.pey", reason="Q-AR2P-DEP: the private `ar2p` library isn't installable here yet"
     )
-    monkeypatch.setenv("STAGE", "prod")
+    stage, live = request.param
+    monkeypatch.setenv("STAGE", stage)
+    if live:
+        monkeypatch.setenv("PEY_LIVE", live)
     monkeypatch.setenv("PEY_BASE_URL", PEY)
     return installed
 
@@ -258,5 +264,6 @@ def test_prod_key_pey_refuses_is_not_saved(
 
 def test_dev_never_calls_pey(installed: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STAGE", "dev")
+    monkeypatch.delenv("PEY_LIVE", raising=False)
     with respx.mock(assert_all_mocked=True):  # any HTTP call would fail the test
         assert post(id_token(installed["secret"]), {"apiKey": fake_key()})["statusCode"] == 200

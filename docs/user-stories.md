@@ -19,8 +19,8 @@ As a merchant, I install AR2P Checkout from a custom install link so I can accep
 **US-02 Connect my own Pey key** · [merchant-onboarding](features/merchant-onboarding.md) · in PR (steps 1–2)
 As a merchant, I paste my own Pey API key so payments go straight to my account.
 - Given a well-formed key, when I save it, then it's stored encrypted and only its last 4 characters are shown. In
-  prod it's first validated with `GET /transaction/api-key` (no money moves); outside prod it's saved unverified
-  ("Se verificará con la prueba de $0.01").
+  prod (or dev deployed with `peyLive`, ADR 010) it's first validated with `GET /transaction/api-key` (no money
+  moves); otherwise it's saved unverified ("Se verificará con la prueba de $0.01").
 - Given an invalid key (malformed, or refused by Pey in prod), then it isn't saved and I see why in Spanish.
 - Given I haven't saved a key yet, when a CoDi order arrives, then its charge is `FAILED` (`pey_not_configured`)
   instead of retrying silently; orders after I save the key work.

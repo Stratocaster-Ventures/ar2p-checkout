@@ -40,7 +40,6 @@ answered, so nothing blocks. "J" = Jose, "A" = coding agent. IDs match the plann
 |----|----------|---------------|---------|
 | Q-PEY-PENDING | Do PENDING pushes appear in `GET /transaction/api-key`, and does `metadata` round-trip there? Needed for lookup-before-retry. | Live L4 | No automatic retry after a timeout ([ADR 005](adr/005-uncertain-push-needs-attention.md)); "Revisa tu app bancaria" + manual resend |
 | Q-PEY-KEY-FORMAT | Pey documents the API key only as an opaque bearer token (`spec/pey-openapi.json` `securitySchemes`). Is there a fixed prefix or length to validate? | Pey docs / support | 8–512 printable ASCII, no whitespace; no prefix check |
-| Q-PEY-KEY-UNVERIFIED | Outside prod the app home can't call live Pey (the client refuses `api.pey.mx` without `live=True`), so a dev key is saved unverified. Allow a guarded live check on dev? | J | Saved with `peyKeyVerified = false`; the $0.01 self-test is the first real check |
 | Q-PEY-NOT-CONFIGURED-RESEND | A charge `FAILED` with `pey_not_configured` (order placed before the key was saved) has no way back: `FAILED` is terminal and there's no resend yet | J, with the admin resend (US-06) | Stays `FAILED`; the merchant charges that order by hand |
 | Q-PEY-RETRY | Pey webhook retry policy and ordering | Pey support + live runs | At-least-once, unordered, possibly never; the poll covers it |
 | Q-PEY-EXPIRY | What does the payer see when a push isn't approved, and does it expire on Pey's side? | Live L4 | Our own expiry plus poll |
@@ -95,6 +94,7 @@ Answered by the code (Dec 1, 2026):
 | ID | Question | Answer |
 |----|----------|--------|
 | Q-UNINSTALLED-WEBHOOKS | Who ignores webhooks for an uninstalled shop? | `app/uninstalled` removes the tokens and Pey secrets (PR #6). The worker ignores `orders/create` for a non-`ACTIVE` shop and sends a paid charge it can no longer settle to `NEEDS_ATTENTION`; Pey webhooks fail verification (no secret, 401); the UCP endpoint answers non-`ACTIVE` shops as unknown (PR #7, #8). Pending charges aren't cancelled locally yet (worker `app/uninstalled` handling is planned). |
+| Q-PEY-KEY-UNVERIFIED | Outside prod the app home couldn't call live Pey, so a dev key was saved unverified. Allow a guarded live check on dev? | Yes, by explicit opt-in (Jose, Dec 2): `-c peyLive=true -c codiTestPhone=…`; the 0.01 MXN and phone guards stay ([ADR 010](adr/010-live-pey-outside-prod-by-opt-in.md)). Without it, keys are still saved unverified |
 
 Answered offline by spike S04 (PR #8); the live check is pending ([S04](spikes/S04-draft-orders.md) "Manual steps"):
 

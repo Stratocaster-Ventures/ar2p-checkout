@@ -262,7 +262,7 @@ All four tables exist in CDK as of PR #4 (`Events` since PR #1). Prod: PITR on a
 | Stage | Purpose | Pey | Shopify |
 |-------|---------|-----|---------|
 | `local` | unit + contract tests, Pey simulator | mock only | none |
-| `dev` | deployed stack, dev store, simulated webhooks | mock by default; live **only** via the live-test script with $0.01 to `CODI_TEST_PHONE` | dev store |
+| `dev` | deployed stack, dev store, simulated webhooks | mock by default; live only by explicit opt-in (`-c peyLive=true -c codiTestPhone=…`, [ADR 010](adr/010-live-pey-outside-prod-by-opt-in.md)) or the live-test script, always ≤ 0.01 MXN to `CODI_TEST_PHONE` | dev store |
 | `prod` | demo, judges, pilots | live | demo store + pilot stores |
 
 - One AWS account, region `us-east-2` (Q-REGION, decided Dec 1), CLI profile `ar2p`.
