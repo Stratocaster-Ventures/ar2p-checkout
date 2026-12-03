@@ -99,6 +99,23 @@ def test_dev_pey_client_refuses_the_live_api_and_unknown_phones(monkeypatch: pyt
                            num_ref="1", metadata={"chargeId": "c"})  # fmt: skip
 
 
+def test_dev_opted_into_live_pey_keeps_the_money_guards(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR 010: with `-c peyLive=true` a dev client targets live Pey; 0.01 MXN and the phone guard hold."""
+    shop = shop_from_item(shop_item(), plain_decrypt)
+    monkeypatch.setenv("STAGE", "dev")
+    monkeypatch.setenv("PEY_LIVE", "1")
+    monkeypatch.setenv("CODI_TEST_PHONE", "0000000000")
+    monkeypatch.delenv("PEY_BASE_URL", raising=False)
+    client = worker.pey_client(shop)  # live base URL, no guard error
+    assert client.base_url == "https://api.pey.mx"
+    with respx.mock(assert_all_mocked=True):  # a request reaching the transport would fail differently
+        for amount, phone in ((Decimal("0.02"), "0000000000"), (Decimal("0.01"), "0000000001")):
+            with pytest.raises(PeyGuardError):
+                client.create_push(amount=amount, phone=phone, concept="x", num_ref="1",
+                                   metadata={"chargeId": "c"})  # fmt: skip
+    client.close()
+
+
 def test_expiry_schedule_is_created_once_and_never_early(monkeypatch: pytest.MonkeyPatch) -> None:
     import boto3
     from moto import mock_aws

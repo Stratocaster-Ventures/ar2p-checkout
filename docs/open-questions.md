@@ -39,6 +39,9 @@ answered, so nothing blocks. "J" = Jose, "A" = coding agent. IDs match the plann
 | ID | Question | How we answer | Default |
 |----|----------|---------------|---------|
 | Q-PEY-PENDING | Do PENDING pushes appear in `GET /transaction/api-key`, and does `metadata` round-trip there? Needed for lookup-before-retry. | Live L4 | No automatic retry after a timeout ([ADR 005](adr/005-uncertain-push-needs-attention.md)); "Revisa tu app bancaria" + manual resend |
+| Q-PEY-KEY-FORMAT | Pey documents the API key only as an opaque bearer token (`spec/pey-openapi.json` `securitySchemes`). Is there a fixed prefix or length to validate? | Pey docs / support | 8–512 printable ASCII, no whitespace; no prefix check |
+| Q-PEY-NOT-CONFIGURED-RESEND | A charge `FAILED` with `pey_not_configured` (order placed before the key was saved) has no way back: `FAILED` is terminal and there's no resend yet | J, with the admin resend (US-06) | Stays `FAILED`; the merchant charges that order by hand |
+| Q-PEY-KEY-ROTATION | A merchant saves a new Pey key while charges are still `REQUESTED` under the old one. Polling and the webhook use the stored key/secret: does `GET /transaction/{id}` find a transaction created with another key of the same account, and does the old webhook secret still verify late deliveries? | Try it with two keys on one account during a live run | Don't rotate the key while charges are pending (the onboarding copy should say so). |
 | Q-PEY-RETRY | Pey webhook retry policy and ordering | Pey support + live runs | At-least-once, unordered, possibly never; the poll covers it |
 | Q-PEY-EXPIRY | What does the payer see when a push isn't approved, and does it expire on Pey's side? | Live L4 | Our own expiry plus poll |
 | Q-PEY-WHID | Does a Pey redelivery reuse the same `webhook-id`? | Pey support + live | Assume yes; amount check and FSM still prevent a double mark-paid |
@@ -50,7 +53,7 @@ answered, so nothing blocks. "J" = Jose, "A" = coding agent. IDs match the plann
 |----|----------|---------------|---------|
 | Q-AR2P-DEP | `ar2p` is a **private** GitHub repo today (checked Dec 1). How do CI and the Lambda bundler install it: a deploy key / fine-grained token as a CI secret, making `ar2p` public first, or a wheel published elsewhere? | J | [ADR 007](adr/007-ar2p-local-path-dependency.md): an opt-in local path dependency (`make ar2p-link`); CI skips `tests/payment` until answered. Pin a git tag once `ar2p` is public (it must be, before submission) |
 | Q-SCHED-DELETE-PERM | Does `ActionAfterCompletion=DELETE` on one-time schedules need `scheduler:DeleteSchedule` on the scheduler role? | First dev deploy | Not granted. If needed, schedules stay behind (harmless; the 1M-per-account cap is far away) |
-| Q-STUCK-CREATED | A charge whose `orders/create` job dies in the DLQ before any push (missing key, Shopify down) stays `CREATED`; the sweeper can't see it (no `expiresAt`) | J | DLQ alarm only. Follow-up: a DLQ consumer that applies `PUSH_REJECTED` (no intent) or `PUSH_UNCERTAIN` (intent) |
+| Q-STUCK-CREATED | A charge whose `orders/create` job dies in the DLQ before any push (a client guard error, Shopify down; a missing Pey key is `FAILED` now) stays `CREATED`; the sweeper can't see it (no `expiresAt`) | J | DLQ alarm only. Follow-up: a DLQ consumer that applies `PUSH_REJECTED` (no intent) or `PUSH_UNCERTAIN` (intent) |
 | Q-STUCK-PAID-ALARM | US-30 wants an alarm for charges in `PAID` > 2 min; the sweeper settles them but doesn't alarm | J | No alarm yet |
 | Q-NONMXN-VISIBLE | A CoDi order in another currency, or above 1,000,000 MXN, gets no charge and only an error log. Should the merchant see it in the admin? | J | Error log only |
 | Q-TXN-MISMATCH | A signed payment whose `transactionId` differs from the charge's (for example a stray push) is logged at error level and not applied | J | Log only; the operator reconciles |
@@ -92,6 +95,7 @@ Answered by the code (Dec 1, 2026):
 | ID | Question | Answer |
 |----|----------|--------|
 | Q-UNINSTALLED-WEBHOOKS | Who ignores webhooks for an uninstalled shop? | `app/uninstalled` removes the tokens and Pey secrets (PR #6). The worker ignores `orders/create` for a non-`ACTIVE` shop and sends a paid charge it can no longer settle to `NEEDS_ATTENTION`; Pey webhooks fail verification (no secret, 401); the UCP endpoint answers non-`ACTIVE` shops as unknown (PR #7, #8). Pending charges aren't cancelled locally yet (worker `app/uninstalled` handling is planned). |
+| Q-PEY-KEY-UNVERIFIED | Outside prod the app home couldn't call live Pey, so a dev key was saved unverified. Allow a guarded live check on dev? | Yes, by explicit opt-in (Jose, Dec 2): `-c peyLive=true -c codiTestPhone=…`; the 0.01 MXN and phone guards stay ([ADR 010](adr/010-live-pey-outside-prod-by-opt-in.md)). Without it, keys are still saved unverified |
 
 Answered offline by spike S04 (PR #8); the live check is pending ([S04](spikes/S04-draft-orders.md) "Manual steps"):
 

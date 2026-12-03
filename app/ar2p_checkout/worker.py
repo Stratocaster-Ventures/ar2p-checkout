@@ -23,7 +23,7 @@ from pydantic import SecretStr
 
 from ar2p.pey import PeyClient
 from ar2p.pey.client import LIVE_BASE_URL
-from ar2p_checkout import payment, shop_tokens
+from ar2p_checkout import payment, pey_setup, shop_tokens
 from ar2p_checkout.charges import Charge, ChargeRepository
 from ar2p_checkout.charges.fsm import EXPIRY_GRACE
 from ar2p_checkout.shopify_admin import ShopifyAdmin
@@ -35,13 +35,14 @@ _AWS_CONFIG = Config(connect_timeout=2, read_timeout=5, retries={"max_attempts":
 
 
 def pey_client(shop: Shop) -> PeyClient:
-    """The shop's own key (ADR 002). Live only in prod; elsewhere the client's money guards hold."""
+    """The shop's own key (ADR 002). Live in prod, or outside prod only by explicit opt-in (`PEY_LIVE=1`,
+    ADR 010); outside prod the client's money guards hold either way (0.01 MXN, only `CODI_TEST_PHONE`)."""
     stage = os.environ["STAGE"]
     test_phone = os.environ.get("CODI_TEST_PHONE")
     return PeyClient(
         shop.secret("peyApiKey"),
         base_url=os.environ.get("PEY_BASE_URL", LIVE_BASE_URL),
-        live=stage == "prod",
+        live=pey_setup.pey_live(),
         stage=stage,
         max_live_amount=Decimal(os.environ.get("PEY_MAX_LIVE_AMOUNT", "0.01")),
         allowed_phones={test_phone} if test_phone and stage != "prod" else None,

@@ -8,9 +8,9 @@ from aws_cdk.assertions import Match, Template
 from ar2p_checkout_infra.app_stack import CheckoutAppStack
 
 
-def synth(stage: str) -> Template:
+def synth(stage: str, **context: Any) -> Template:
     # Skip asset bundling (uv + network) in unit tests; `make synth` bundles for real.
-    app = cdk.App(context={"aws:cdk:bundling-stacks": []})
+    app = cdk.App(context={"aws:cdk:bundling-stacks": [], **context})
     return Template.from_stack(CheckoutAppStack(app, f"AR2PCheckoutApp-{stage}", stage=stage))
 
 
@@ -136,7 +136,8 @@ def test_secrets_key_grants_each_role_only_its_attributes(dev: Template, prod: T
                 grants[(role, action)] = cond["StringEquals"]["kms:EncryptionContext:attr"]
         # Least privilege: who may encrypt or decrypt which secret attribute.
         assert grants == {
-            ("AppHome", "kms:Encrypt"): ["accessToken", "refreshToken"],
+            # Pey secrets: Encrypt only (onboarding stores them, app home can never read them back).
+            ("AppHome", "kms:Encrypt"): ["accessToken", "refreshToken", "peyApiKey", "peyWebhookSecret"],
             ("AppHome", "kms:Decrypt"): ["accessToken", "refreshToken"],
             # refreshToken + Encrypt: shop_tokens.access_token() refreshes the 1-hour token and stores it.
             ("Worker", "kms:Decrypt"): ["peyApiKey", "accessToken", "refreshToken"],
@@ -366,7 +367,7 @@ def test_ucp_routes_lambda_and_least_privilege(dev: Template, prod: Template) ->
 
 
 def test_app_home_routes_and_least_privilege(dev: Template) -> None:
-    for route in ("GET /app", "GET /app/{proxy+}", "GET /auth/patch-id-token"):
+    for route in ("GET /app", "GET /app/{proxy+}", "GET /auth/patch-id-token", "POST /app/api/pey"):
         dev.has_resource_properties("AWS::ApiGatewayV2::Route", {"RouteKey": route})
     dev.has_resource_properties(
         "AWS::Lambda::Function",
@@ -398,3 +399,46 @@ def test_webhooks_lambda_can_only_update_shops(dev: Template) -> None:
     ]
     shops = [s for s in statements if "Shops" in json.dumps(s["Resource"])]
     assert [s["Action"] for s in shops] == ["dynamodb:UpdateItem"]
+
+
+# --- ADR 010: live Pey outside prod only by explicit opt-in, guards stay ---
+
+PEY_FUNCTIONS = ("ar2p_checkout.worker.handler", "ar2p_checkout.app_home.handler")
+
+
+def _envs(template: Template) -> dict[str, dict[str, Any]]:
+    return {
+        f["Properties"]["Handler"]: f["Properties"].get("Environment", {}).get("Variables", {})
+        for f in template.find_resources("AWS::Lambda::Function").values()
+        if "Handler" in f["Properties"]
+    }
+
+
+def test_pey_live_off_by_default_and_never_on_prod(dev: Template, prod: Template) -> None:
+    for template in (dev, prod, synth("prod", peyLive="true", codiTestPhone="0000000000")):
+        for env in _envs(template).values():
+            assert "PEY_LIVE" not in env and "CODI_TEST_PHONE" not in env
+    assert _envs(dev)["ar2p_checkout.worker.handler"]["PEY_MAX_LIVE_AMOUNT"] == "0.01"
+
+
+@pytest.mark.parametrize("flag", ["true", True])  # `-c peyLive=true` arrives as a string
+def test_pey_live_on_dev_sets_live_env_and_keeps_the_guards(flag: Any) -> None:
+    envs = _envs(synth("dev", peyLive=flag, codiTestPhone="0000000000"))
+    for handler in PEY_FUNCTIONS:
+        assert envs[handler]["PEY_LIVE"] == "1" and envs[handler]["CODI_TEST_PHONE"] == "0000000000"
+        assert "PEY_BASE_URL" not in envs[handler]
+    assert envs["ar2p_checkout.worker.handler"]["PEY_MAX_LIVE_AMOUNT"] == "0.01"
+    assert envs["ar2p_checkout.worker.handler"]["STAGE"] == "dev"
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        {"peyLive": "true"},
+        {"peyLive": "true", "codiTestPhone": "not-a-phone"},
+        {"peyLive": "true", "codiTestPhone": "0000000000", "pey_base_url": "https://pey.test"},
+    ],
+)
+def test_pey_live_without_a_test_phone_or_with_a_double_fails_synth(context: dict[str, str]) -> None:
+    with pytest.raises(ValueError, match="peyLive"):
+        synth("dev", **context)

@@ -138,7 +138,16 @@ def push_charge(deps: Deps, shop: Shop, order: Order, charge_id: str) -> None:
         return
 
     # Build the client first: a config error (missing key, guard) must not leave a push intent behind.
-    pey = deps.pey_for(shop)
+    try:
+        pey = deps.pey_for(shop)
+    except ShopNotFound:
+        # No Pey key saved yet (onboarding step 1). No retry fixes this order: FAILED, visibly. A key saved
+        # later works for new orders; this charge stays FAILED (merchant-onboarding.md, edge cases).
+        failed = deps.repo.apply(
+            charge_id, Event.PUSH_REJECTED, deps.now(), error="pey_not_configured"
+        ).charge
+        _log(failed, "charge.failed", "Shop has no Pey key", "warning", reason="pey_not_configured")
+        return
     claim = deps.repo.claim_push(charge, deps.now())
     if claim is not PushClaim.GO:
         pey.close()
