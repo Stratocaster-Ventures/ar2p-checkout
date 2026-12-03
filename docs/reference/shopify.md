@@ -38,8 +38,13 @@ Why this shape (verified Nov 30, 2026):
 
 ## 2. App configuration
 
-`shopify.app.toml` (one file per app instance, because custom distribution is one store per app; see §9). Not in
-the repo yet: spike S2 creates it with `shopify app config link` (`docs/spikes/S02-S04-steps.md`).
+`shopify.app.toml` (one file per app instance, because custom distribution is one store per app; see §9). The repo's
+root `shopify.app.toml` is the **dev** instance (Dec 2, 2026): Dev Dashboard app "AR2P Checkout", installed on the
+dev store `ar2p-demo-mx.myshopify.com`, pointing at the `AR2PCheckoutApp-dev` API. Push changes with
+`shopify app deploy --allow-updates` (validate first with `shopify app config validate`). The checkout dev stack must
+be deployed with the same id: `cdk deploy -c stage=dev -c shopifyClientId=<client_id>`; the client secret is in
+Secrets Manager `/dev/ar2p-checkout/shopify-client-secret`. Lambdas cache it per container, so after rotating it,
+force new containers (e.g. `aws lambda update-function-configuration --description ...`). The shape:
 
 ```toml
 client_id = "<from Dev Dashboard>"
@@ -48,8 +53,7 @@ application_url = "https://{APP_HOST}/app"
 embedded = true
 
 [access_scopes]
-scopes = "read_orders,write_orders,read_products,write_draft_orders,read_shipping,read_legal_policies,read_payment_terms"
-# + write_payment_terms if setting draft terms needs it (S04 live step 2)
+scopes = "read_orders,write_orders,read_products,write_draft_orders,read_shipping,read_legal_policies,read_payment_terms,write_payment_terms"
 
 [auth]
 redirect_urls = ["https://{APP_HOST}/auth/callback"]   # unused with managed install; keep valid
@@ -88,7 +92,7 @@ api_version = "2026-10"
 | `write_draft_orders` | Agent path: `draftOrderCreate/Update/Complete/Delete` |
 | `read_shipping` | Agent shipping (P1 calculated rates) |
 | `read_legal_policies` | UCP checkout `links` to the store's policies (`shop.shopPolicies`, PR #8) |
-| `read_payment_terms` | Agent drafts: read the RECEIPT payment terms template (PR #8, [ADR 009](../adr/009-agent-orders-complete-with-receipt-terms.md)); `write_payment_terms` only if S04 live step 2 needs it |
+| `read_payment_terms` | Agent drafts: read the RECEIPT payment terms template (PR #8, [ADR 009](../adr/009-agent-orders-complete-with-receipt-terms.md)); `write_payment_terms` requested up front (Dec 2) so S04 live step 2 can't force a reinstall; drop it if that step shows it's unused |
 
 ### Webhook topics
 

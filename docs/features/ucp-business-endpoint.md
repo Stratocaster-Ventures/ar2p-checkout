@@ -54,7 +54,7 @@ token (uninstalled mid-request, dead refresh token) answers 404; a failed refres
 - **Profile:** `https://{APP_HOST}/s/{shopKey}/ucp/profile` (not `/.well-known/ucp`, see C8). REST base: `https://{APP_HOST}/s/{shopKey}/ucp/v1`.
 - **Routes:** `POST /catalog/search`, `POST /checkout-sessions`, `GET|PUT /checkout-sessions/{id}`, `POST /checkout-sessions/{id}/complete`.
 - **Header:** every call except the profile sends `UCP-Agent: profile="<UCP_PLATFORM_PROFILE>"`. The match is exact.
-- **Handler id (`aud`):** `codi_push_` + the shop subdomain, lowercased, with non-`[a-z0-9]` → `_`. Example: `ar2p-tienda-demo.myshopify.com` → `codi_push_ar2p_tienda_demo`. Read it from the profile's or checkout's `payment_handlers["dev.ar2p.codi_push"][0].id`.
+- **Handler id (`aud`):** `codi_push_` + the shop subdomain, lowercased, with non-`[a-z0-9]` → `_`. Example: `ar2p-demo-mx.myshopify.com` → `codi_push_ar2p_demo_mx`. Read it from the profile's or checkout's `payment_handlers["dev.ar2p.codi_push"][0].id`.
 - **Create/update body:** `line_items[].item.id` = variant gid, plus `quantity`. `fulfillment.methods[{type: "shipping", destinations: [postal address, address_country "MX"]}]`. `address_region`: a code goes to `provinceCode`, a name to `province`.
 - **Complete body:**
   - `payment.instruments` = exactly one: `{handler_id, type: "codi_phone", credential: {type: "codi_phone", phone_number: "<10 digits>"}}`
