@@ -9,7 +9,7 @@ embedded = true
 automatically_update_urls_on_dev = false
 
 [access_scopes]
-scopes = "read_orders,write_orders,read_products,write_draft_orders,read_shipping,read_legal_policies,read_payment_terms,write_payment_terms"
+scopes = "read_orders,write_orders,read_customers,read_products,write_draft_orders,read_shipping,read_legal_policies,read_payment_terms,write_payment_terms"
 
 [auth]
 redirect_urls = ["https://jc03e77qk5.execute-api.us-east-2.amazonaws.com/auth/callback"]

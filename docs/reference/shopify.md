@@ -53,7 +53,7 @@ application_url = "https://{APP_HOST}/app"
 embedded = true
 
 [access_scopes]
-scopes = "read_orders,write_orders,read_products,write_draft_orders,read_shipping,read_legal_policies,read_payment_terms,write_payment_terms"
+scopes = "read_orders,write_orders,read_customers,read_products,write_draft_orders,read_shipping,read_legal_policies,read_payment_terms,write_payment_terms"
 
 [auth]
 redirect_urls = ["https://{APP_HOST}/auth/callback"]   # unused with managed install; keep valid
@@ -88,6 +88,7 @@ api_version = "2026-10"
 | Scope | Why |
 |-------|-----|
 | `read_orders`, `write_orders` | Re-read the order, `orderMarkAsPaid`, metafields, notes, tags |
+| `read_customers` | The worker's phone fallback `customer{defaultPhoneNumber}` when the order, shipping and billing have no phone (pickup or digital orders). Without it Shopify denies the whole order query (found Dec 2, first live `orders/create`) |
 | `read_products` | UCP `catalog/search` |
 | `write_draft_orders` | Agent path: `draftOrderCreate/Update/Complete/Delete` |
 | `read_shipping` | Agent shipping (P1 calculated rates) |
