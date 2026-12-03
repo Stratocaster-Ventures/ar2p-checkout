@@ -183,6 +183,10 @@ def test_document_request_cannot_write(installed: dict[str, Any]) -> None:
     evt["body"] = json.dumps({"apiKey": fake_key()})
     assert call(evt)["statusCode"] == 405
     assert "peyApiKey" not in row(installed)  # type: ignore[operator]
+    # An empty Authorization header must not let shopifyapp fall back to the query id_token.
+    evt["headers"]["authorization"] = ""
+    assert call(evt)["statusCode"] == 405
+    assert "peyApiKey" not in row(installed)  # type: ignore[operator]
 
 
 def test_shop_not_active_is_409(aws: dict[str, Any]) -> None:

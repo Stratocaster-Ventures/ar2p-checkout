@@ -41,3 +41,5 @@ deploy says so explicitly and with the money guards intact.
   phones), `tests/test_pey_setup.py` (key check runs on prod and on dev with `PEY_LIVE=1`, against a fake base URL).
 - Docs: [architecture.md §8](../architecture.md#8-environments-and-deployment), merchant-onboarding (live key check),
   Q-PEY-KEY-UNVERIFIED answered.
+- With `peyLive=true`, `cdk diff` and the Lambda console show `CODI_TEST_PHONE`. Redact it (`55XXXXXXXX`) before pasting a
+  `cdk diff` into a PR (definition of done).

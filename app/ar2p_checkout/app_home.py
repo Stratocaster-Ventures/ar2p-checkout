@@ -179,7 +179,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     logger.append_keys(shop=shop)
     if path == PEY_API_PATH:
         # Bearer only: a document request (id_token in the query) must not write. CSRF: the bearer ID token.
-        if request["method"] != "POST" or "authorization" not in headers:
+        if request["method"] != "POST" or not headers.get("authorization", "").startswith("Bearer "):
             return {"statusCode": 405, "headers": {}, "body": ""}
         status, out = pey_setup.handle(shop, _json_body(event))
         return {
