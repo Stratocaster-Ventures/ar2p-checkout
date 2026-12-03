@@ -170,7 +170,7 @@ def test_page_shell_and_csp(aws: dict[str, Any]) -> None:
     assert f'<meta name="shopify-api-key" content="{CLIENT_ID}">' in body
     assert '<script src="https://cdn.shopify.com/shopifycloud/app-bridge.js"></script>' in body
     assert '<script src="https://cdn.shopify.com/shopifycloud/polaris-1.js"></script>' in body
-    assert "Configura AR2P Checkout" in body
+    assert "Conecta pey" in body and "Aún no has guardado tu llave." in body
     assert "polaris-1.js" in headers["Link"]
 
 

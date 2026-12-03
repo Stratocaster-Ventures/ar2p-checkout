@@ -136,7 +136,8 @@ def test_secrets_key_grants_each_role_only_its_attributes(dev: Template, prod: T
                 grants[(role, action)] = cond["StringEquals"]["kms:EncryptionContext:attr"]
         # Least privilege: who may encrypt or decrypt which secret attribute.
         assert grants == {
-            ("AppHome", "kms:Encrypt"): ["accessToken", "refreshToken"],
+            # Pey secrets: Encrypt only (onboarding stores them, app home can never read them back).
+            ("AppHome", "kms:Encrypt"): ["accessToken", "refreshToken", "peyApiKey", "peyWebhookSecret"],
             ("AppHome", "kms:Decrypt"): ["accessToken", "refreshToken"],
             # refreshToken + Encrypt: shop_tokens.access_token() refreshes the 1-hour token and stores it.
             ("Worker", "kms:Decrypt"): ["peyApiKey", "accessToken", "refreshToken"],
@@ -366,7 +367,7 @@ def test_ucp_routes_lambda_and_least_privilege(dev: Template, prod: Template) ->
 
 
 def test_app_home_routes_and_least_privilege(dev: Template) -> None:
-    for route in ("GET /app", "GET /app/{proxy+}", "GET /auth/patch-id-token"):
+    for route in ("GET /app", "GET /app/{proxy+}", "GET /auth/patch-id-token", "POST /app/api/pey"):
         dev.has_resource_properties("AWS::ApiGatewayV2::Route", {"RouteKey": route})
     dev.has_resource_properties(
         "AWS::Lambda::Function",

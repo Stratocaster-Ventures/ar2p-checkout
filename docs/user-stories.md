@@ -16,17 +16,21 @@ As a merchant, I install AR2P Checkout from a custom install link so I can accep
 - Given a late uninstall from a previous install, then my reinstall keeps its tokens.
 - Given I reinstall, then my Pey webhook URL (`shopKey`) is unchanged.
 
-**US-02 Connect my own Pey key** · [merchant-onboarding](features/merchant-onboarding.md) · planned
+**US-02 Connect my own Pey key** · [merchant-onboarding](features/merchant-onboarding.md) · in PR (steps 1–2)
 As a merchant, I paste my own Pey API key so payments go straight to my account.
-- Given a valid key, when I save it, then it's validated with `GET /transaction/api-key` (no money moves), stored
-  encrypted, and only its last 4 characters are shown.
-- Given an invalid key, then it isn't saved and I see why.
+- Given a well-formed key, when I save it, then it's stored encrypted and only its last 4 characters are shown. In
+  prod it's first validated with `GET /transaction/api-key` (no money moves); outside prod it's saved unverified
+  ("Se verificará con la prueba de $0.01").
+- Given an invalid key (malformed, or refused by Pey in prod), then it isn't saved and I see why in Spanish.
+- Given I haven't saved a key yet, when a CoDi order arrives, then its charge is `FAILED` (`pey_not_configured`)
+  instead of retrying silently; orders after I save the key work.
 - The app never charges for an account other than the key holder's (no `bankAccountId`).
 
-**US-03 Connect the Pey webhook** · [merchant-onboarding](features/merchant-onboarding.md) · planned
+**US-03 Connect the Pey webhook** · [merchant-onboarding](features/merchant-onboarding.md) · in PR (steps 1–2)
 As a merchant, I set my Pey webhook so the app learns about payments instantly.
-- Given the *Webhook* step, then I see my URL `https://{APP_HOST}/pey/webhooks/{shopKey}` with a copy button and the
-  portal steps, and I can paste the webhook secret, which is stored encrypted.
+- Given the *Conecta pey* section, then I see my URL `https://{APP_HOST}/pey/webhooks/{shopKey}`, the portal steps
+  ("portal.pey.mx → Desarrollador → ⚙ en tu API Key → URL del Webhook") and that Pey allows one webhook URL per key,
+  and I can paste the webhook secret (`whsec_…`), which is stored encrypted and shown only as "Secreto guardado".
 
 **US-04 Set up the payment method and Thank-you block** · [merchant-onboarding](features/merchant-onboarding.md) · planned
 As a merchant, I add "Pagar con CoDi (pey)" to my checkout.

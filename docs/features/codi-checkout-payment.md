@@ -24,6 +24,9 @@ required, Thank-you block) is in [reference/shopify.md §4](../reference/shopify
    - Phone: the **first valid** one in priority order `order.phone` → `shippingAddress.phone` →
      `billingAddress.phone` → `customer.defaultPhoneNumber`, normalized to 10 digits. None valid → charge
      `FAILED` with `phone_missing` / `phone_invalid`, no push (C-PHONE, Q-PHONE-FAILED).
+   - No Pey key saved yet (onboarding step 1 not done): charge `FAILED` with `pey_not_configured`, a warning
+     log, no push intent, no job retry. A key saved later serves new orders; this charge stays `FAILED`
+     (Q-PEY-NOT-CONFIGURED-RESEND).
    - If `autoSend` is on: a push-intent lease (`claim_push`, [ADR 008](../adr/008-push-intent-lease.md)) is written
      before the call, then `POST /codi/pn` with the shop's own Pey key (`amount`, `phoneNumber`, `concept`,
      `numRef`, `expiration`, `metadata {chargeId, shop, ref}`) → `REQUESTED`, store `transactionId` and `codiId`,
@@ -57,6 +60,7 @@ required, Thank-you block) is in [reference/shopify.md §4](../reference/shopify
 | Amount on the webhook ≠ charge | `NEEDS_ATTENTION` |
 | Merchant marked the order paid by hand first | `NEEDS_ATTENTION` (duplicate payment) |
 | No phone, or invalid | `FAILED` (`phone_missing` / `phone_invalid`), no push |
+| Shop has no Pey key yet | `FAILED` (`pey_not_configured`), no push, no retry to the DLQ; redelivery is a no-op |
 | Pey `INVALID_STATE` (CoDi not enabled on the key) | `FAILED`; the $0.01 self-test should have caught it in onboarding |
 | Worker dies mid-push | The lease runs out → `PUSH_UNCERTAIN` → `NEEDS_ATTENTION`, never re-pushed |
 | Webhook arrives before the create response | The job retries until `PUSH_ACCEPTED` is recorded |
@@ -69,7 +73,8 @@ required, Thank-you block) is in [reference/shopify.md §4](../reference/shopify
 
 ## Tests
 
-- `tests/payment/test_payment.py`, `test_properties.py` (any interleaving: ≤ 1 push, ≤ 1 `orderMarkAsPaid`),
+- `tests/payment/test_payment.py` (incl. no Pey key → one `FAILED` transition across redeliveries; a key saved
+  later serves a new order), `test_properties.py` (any interleaving: ≤ 1 push, ≤ 1 `orderMarkAsPaid`),
   `test_pey_webhooks.py`, `test_worker.py` (incl. token refresh after expiry, uninstall mid-flight, dead refresh
   token), `tests/test_shopify_admin.py`, `tests/charges/test_fsm.py`, `infra/tests/test_app_stack.py`.
 - E1–E4, E11, E12 run locally against the Pey simulator: `scripts/e2e_checkout_payment.py`

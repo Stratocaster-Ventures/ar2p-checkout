@@ -122,7 +122,8 @@ API Gateway HTTP API. `$default` stage throttled at 50 rps / 100 burst (PR #1); 
 |-------|--------|---------------------|------|--------|
 | `GET /app`, `GET /app/*` | `app_home` | `verify_app_home_req` (ID token). Token exchange on first load, storing the expiring offline token | Server-rendered admin pages (§8) | PR #6 (skeleton) |
 | `GET /auth/patch-id-token` | `app_home` | — | Token-refresh bounce page required by `shopifyapp` | PR #6 |
-| `POST /app/api/*` | `app_home` | ID token in `Authorization: Bearer` (`shopify.idToken()`) | Save Pey key, self-test, resend, reconcile | planned |
+| `POST /app/api/pey` | `app_home` | ID token in `Authorization: Bearer` (`shopify.idToken()`), `verify_app_home_req` + the same claim checks as `GET /app`; no bearer → 405 | Save the shop's Pey key and webhook secret (KMS-encrypted), live key check in prod only | in PR (feat/pey-key-setup) |
+| `POST /app/api/*` (others) | `app_home` | same | Self-test, resend, reconcile | planned |
 | `POST /shopify/webhooks` | `shopify_webhooks` | `verify_webhook_req` (HMAC; 401) + dedupe on `X-Shopify-Webhook-Id` | Enqueue to SQS; 200 within 5 s; unknown topic → 200, ignored | PR #1 |
 | `POST /pey/webhooks/{shopKey}` | `pey_webhooks` | Standard Webhooks with that shop's secret + dedupe on `webhook-id` | Enqueue a `PEY_PAID` job | PR #7 |
 | `GET /ext/charges`, `POST /ext/charges`, `POST /ext/charges/{id}/resend`, `POST /ext/charges/{id}/qr` | `ext_api` | `verify_checkout_ui_ext_req` (session token; `dest` = shop) + CORS `Access-Control-Allow-Origin: *` | Thank-you block API (§7) | planned |
@@ -202,7 +203,7 @@ for targets, auth, server-side limits, UI states and copy.
 Server-rendered HTML from the `app_home` Lambda, with `<meta name="shopify-api-key">`, the App Bridge script
 (`https://cdn.shopify.com/shopifycloud/app-bridge.js`, unversioned) and the Polaris web components script
 (`https://cdn.shopify.com/shopifycloud/polaris-1.js`, the stable Polaris 1 channel), both checked on shopify.dev
-Dec 1, 2026. PR #6 ships the shell page; the pages below are planned. Return the headers from `verify_app_home_req` (CSP `frame-ancestors`). Pages:
+Dec 1, 2026. PR #6 ships the shell page; the *Conecta pey* section (onboarding steps 1–2) is in PR; the other pages are planned. Return the headers from `verify_app_home_req` (CSP `frame-ancestors`). Pages:
 [features/merchant-onboarding.md](../features/merchant-onboarding.md).
 
 ## 9. Distribution, pilots, IP allowlist

@@ -237,6 +237,31 @@ def test_missing_pey_key_leaves_no_push_intent(world: World) -> None:
     assert world.charge().state is State.REQUESTED and len(world.pey.pushes) == 1
 
 
+def test_shop_without_a_pey_key_fails_visibly_once_and_a_later_key_serves_new_orders(world: World) -> None:
+    shops = world.repo._shops
+    shops.update_item(Key={"shop": SHOP}, UpdateExpression="REMOVE peyApiKey")
+    # The worker's real behavior: Shop.secret() raises ShopNotFound when the attribute is missing.
+    world.deps.pey_for = lambda shop: (shop.secret("peyApiKey"), world.pey)[1]  # type: ignore[assignment,return-value]
+
+    create(world)
+    first = world.charge()
+    create(world)  # SQS redelivery: no exception, no second transition
+    assert first.state is State.FAILED and first.error == "pey_not_configured"
+    assert world.charge().version == first.version
+    assert world.pey.pushes == [] and world.attention == []
+    assert not world.repo.push_in_flight(first.charge_id, world.clock())
+
+    shops.update_item(
+        Key={"shop": SHOP},
+        UpdateExpression="SET peyApiKey = :k",
+        ExpressionAttributeValues={":k": b"test-key-not-real"},
+    )
+    create(world)  # the same order again: its charge stays FAILED
+    assert world.charge().state is State.FAILED and world.pey.pushes == []
+    payment.start_charge(world.deps, SHOP, "1002", [METHOD])  # a new order pushes
+    assert len(world.pey.pushes) == 1
+
+
 def test_poll_with_an_unreadable_amount_needs_attention(world: World) -> None:
     create(world)
     world.pey.status, world.pey.paid_amount = "PAID", Decimal("649.001")

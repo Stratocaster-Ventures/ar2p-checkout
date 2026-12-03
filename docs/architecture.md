@@ -59,7 +59,7 @@ flowchart LR
 
 | Component | Runtime | Responsibility | Status |
 |-----------|---------|----------------|--------|
-| App home | Lambda (Py) | Embedded admin (App Bridge + Polaris web components): onboarding, charges list, settings | PR #6 (install, token exchange, page shell); pages planned |
+| App home | Lambda (Py) | Embedded admin (App Bridge + Polaris web components): onboarding, charges list, settings | PR #6 (install, token exchange, page shell); *Conecta pey* (Pey key + webhook secret, `POST /app/api/pey`) in PR; other pages planned |
 | Shopify webhooks | Lambda (Py) | Verify HMAC, dedupe, enqueue. Topics: `orders/create`, `orders/cancelled`, `app/uninstalled`, GDPR ×3 | PR #1 |
 | Pey webhooks | Lambda (Py) | `POST /pey/webhooks/{shopKey}`: verify the Standard Webhooks signature with that shop's secret, dedupe by `webhook-id`, enqueue | PR #7 |
 | Extension API | Lambda (Py) | Thank-you block calls: status, confirm phone + send, resend, QR. Verifies the extension session token | planned |
@@ -89,6 +89,18 @@ Routes (API Gateway HTTP API) are listed in [reference/shopify.md §3](reference
 - **The CMK's key policy lets the account root administer the key but not use it** (PR #4). A Lambda that needs to
   decrypt must be named in the key policy (`secrets_key.add_to_resource_policy`); `grant_decrypt` alone writes an IAM
   policy KMS won't honor.
+- **Who may use the CMK, per attribute** (key-policy statements, each conditioned on the encryption context
+  `{shop, attr}` and the attribute names below; asserted in `infra/tests/test_app_stack.py`):
+
+  | Lambda role | `kms:Encrypt` | `kms:Decrypt` |
+  |-------------|---------------|---------------|
+  | AppHome | `accessToken`, `refreshToken`, `peyApiKey`, `peyWebhookSecret` | `accessToken`, `refreshToken` |
+  | Worker | `accessToken`, `refreshToken` | `peyApiKey`, `accessToken`, `refreshToken` |
+  | PeyWebhooks | — | `peyWebhookSecret` |
+  | UcpApi | `accessToken`, `refreshToken` | `peyApiKey`, `accessToken`, `refreshToken` |
+  | ShopifyWebhooks | — (`app/uninstalled` only removes attributes) | — |
+
+  App home stores the merchant's Pey secrets but can never read them back.
 - **Custom distribution = one store per app.** Each pilot gets its own app instance with its own `client_id` and
   secret, all pointing at the same backend. So the backend is multi-app: an `AppCredentials` map `client_id → secret`
   and `Shops.clientId`. PR #1 checks one secret on one route (Q-SHOP-MULTIAPP-HMAC).
@@ -237,7 +249,7 @@ All four tables exist in CDK as of PR #4 (`Events` since PR #1). Prod: PITR on a
 
 | Table | PK | Key attributes | GSIs |
 |-------|----|----------------|------|
-| `Shops` | `shop` (myshopify domain) | `shopKey` (random 22-char, used in the Pey webhook path), `status` (`ACTIVE`/`UNINSTALLED`), `accessToken`† + `refreshToken`† + `tokenExpiresAt` + `refreshTokenExpiresAt` (1 h / 90 d expiring offline tokens), `scopes`, `installedAt` / `uninstalledAt` (epoch s; guard against a late uninstall, PR #6), `peyApiKey`†, `peyWebhookSecret`†, `manualMethodName` (default `Pagar con CoDi (pey)`), `autoSend` (bool), `expirationSec` (≥ 360), `agentSalesEnabled`, `agentShippingFlat` (flat MXN shipping on agent orders, PR #8), `numRefSeq`, `onboardingStep`, `createdAt`, `clientId` | `byShopKey` (`shopKey`) |
+| `Shops` | `shop` (myshopify domain) | `shopKey` (random 22-char, used in the Pey webhook path), `status` (`ACTIVE`/`UNINSTALLED`), `accessToken`† + `refreshToken`† + `tokenExpiresAt` + `refreshTokenExpiresAt` (1 h / 90 d expiring offline tokens), `scopes`, `installedAt` / `uninstalledAt` (epoch s; guard against a late uninstall, PR #6), `peyApiKey`†, `peyWebhookSecret`†, `peyKeyLast4`, `peyKeyVerified` (bool; true only after a live `GET /transaction/api-key` in prod), `peyConfiguredAt` (ISO), `manualMethodName` (default `Pagar con CoDi (pey)`), `autoSend` (bool), `expirationSec` (≥ 360), `agentSalesEnabled`, `agentShippingFlat` (flat MXN shipping on agent orders, PR #8), `numRefSeq`, `onboardingStep`, `createdAt`, `clientId` | `byShopKey` (`shopKey`) |
 | `Charges` | `chargeId` (ULID) | `shop`, `source` (`CHECKOUT`/`AGENT`), `orderId` / `draftOrderId` / `checkoutId`, `orderKey` (`{shop}#{orderId}`), `orderName`, `amountCentavos`, `currency`, `phoneMasked`, `phoneEnc`†, `kind` (`PN`/`QR`), `numRef`, `concept`, `peyTransactionId`, `codiId`, `qrId`, `state`, `version`, `requestedAt`, `expiresAt`, `paidAt`, `settledAt`, `lastPolledAt`, `attempt`, `pushAttempt`, `pushLeaseUntil` (push-intent lease, ADR 008), `supersededBy`, `error` | `byOrder` (`orderKey`, `createdAt`), `byTxn` (`peyTransactionId`), `byStateDue` (`state`, `expiresAt`) sparse |
 | `Charges`, order record | `order#{shop}#{orderId}` | `headChargeId` (the one charge that may be `REQUESTED`), `settledBy` (the charge that marked the order paid), `settleLeaseUntil` (epoch seconds, number), `markAttemptedBy`. No `state`, so it stays out of `byStateDue`. Makes create, resend and settle atomic per order (PR #3). | — |
 | `Checkouts` | `checkoutId` (ULID) | `shop`, `draftOrderId`, `snapshot` (JSON: the line items and totals Shopify last calculated), `ready` (a shipping address is on the draft), `createdAt`, `expiresAt`, `ttl` (epoch seconds = `expiresAt` + 7 d, PR #4), `updateLeaseUntil`; once completing: `jti` (the authorization behind the current request), `completeLeaseUntil`, `orderId`, `orderName`, `orderUrl`, `phoneLast4`. No address, email or full phone is stored (PR #8) | `byShop` |

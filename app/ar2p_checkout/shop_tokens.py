@@ -28,7 +28,7 @@ from botocore.exceptions import ClientError
 from shopify_app import ShopifyApp, TokenExchangeAccessToken
 
 _AWS_CONFIG = Config(connect_timeout=1, read_timeout=2, retries={"max_attempts": 2, "mode": "standard"})
-# Fields wiped on uninstall. Pey fields land with onboarding; removing a missing attribute is a no-op.
+# Fields wiped on uninstall (Pey ones are written by `pey_setup`); removing a missing attribute is a no-op.
 SECRET_FIELDS = ("accessToken", "refreshToken", "peyApiKey", "peyWebhookSecret")
 # Our clock vs Shopify's X-Shopify-Triggered-At: an install this close to the event still counts as older.
 CLOCK_SKEW_SECONDS = 60

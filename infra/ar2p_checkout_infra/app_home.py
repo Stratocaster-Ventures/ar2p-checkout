@@ -63,22 +63,32 @@ class AppHome(Construct):
         # In a key policy, Resource "*" means this key only.
         role = self.function.role
         assert role is not None
-        secrets_key.add_to_resource_policy(
-            iam.PolicyStatement(
-                principals=[iam.ArnPrincipal(role.role_arn)],
-                actions=["kms:Encrypt", "kms:Decrypt"],
-                resources=["*"],
-                # Only with our {shop, attr} encryption context and only the Shopify tokens: no other use of
-                # the key. (ForAllValues passes on an empty context, hence the Null check.)
-                conditions={
-                    "ForAllValues:StringEquals": {"kms:EncryptionContextKeys": ["shop", "attr"]},
-                    "Null": {"kms:EncryptionContext:shop": "false", "kms:EncryptionContext:attr": "false"},
-                    "StringEquals": {"kms:EncryptionContext:attr": ["accessToken", "refreshToken"]},
-                },
-            )
+        # Encrypt-only for the Pey secrets: app home stores them (onboarding) but can never read them back.
+        grants = (
+            ("kms:Encrypt", ["accessToken", "refreshToken", "peyApiKey", "peyWebhookSecret"]),
+            ("kms:Decrypt", ["accessToken", "refreshToken"]),
         )
+        for action, attrs in grants:
+            secrets_key.add_to_resource_policy(
+                iam.PolicyStatement(
+                    principals=[iam.ArnPrincipal(role.role_arn)],
+                    actions=[action],
+                    resources=["*"],
+                    # Only with our {shop, attr} encryption context and only these attributes: no other use of
+                    # the key. (ForAllValues passes on an empty context, hence the Null check.)
+                    conditions={
+                        "ForAllValues:StringEquals": {"kms:EncryptionContextKeys": ["shop", "attr"]},
+                        "Null": {
+                            "kms:EncryptionContext:shop": "false",
+                            "kms:EncryptionContext:attr": "false",
+                        },
+                        "StringEquals": {"kms:EncryptionContext:attr": attrs},
+                    },
+                )
+            )
 
         integration = integrations.HttpLambdaIntegration("AppHomeIntegration", self.function)
         for path in ("/app", "/app/{proxy+}", "/auth/patch-id-token"):
             api.add_routes(path=path, methods=[apigw.HttpMethod.GET], integration=integration)
+        api.add_routes(path="/app/api/pey", methods=[apigw.HttpMethod.POST], integration=integration)
         cdk.CfnOutput(scope, "AppHomeUrl", value=f"{api.api_endpoint}/app")

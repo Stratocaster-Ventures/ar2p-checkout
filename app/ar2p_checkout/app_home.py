@@ -5,6 +5,8 @@ API Gateway HTTP API (payload v2.0) → this Lambda. Routes:
   stale) `id_token`; App Bridge gets a fresh one and reloads.
 - `GET /app`, `GET /app/{proxy+}`: verify, token-exchange if needed, return HTML with the CSP
   `frame-ancestors` header `verify_app_home_req` builds for this shop and admin.shopify.com.
+- `POST /app/api/pey`: save the shop's Pey key and webhook secret (`pey_setup`). A fetch from the page with
+  `Authorization: Bearer <shopify.idToken()>`: the same verifier and claim checks; no token exchange.
 
 ID token rules (shopify.dev "ID tokens", checked Dec 1, 2026): HS256 with the client secret; `exp` future,
 `nbf` past; `aud` = client id; `iss` and `dest` hostnames match. `shopifyapp` checks the signature
@@ -14,10 +16,13 @@ ID token rules (shopify.dev "ID tokens", checked Dec 1, 2026): HS256 with the cl
 
 from __future__ import annotations
 
+import base64
 import html
+import json
 import os
 import re
 from datetime import UTC, datetime
+from string import Template
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -26,11 +31,12 @@ from aws_lambda_powertools import Logger
 from botocore.config import Config
 from shopify_app.types import RequestInput, Res
 
-from ar2p_checkout import shop_tokens
+from ar2p_checkout import pey_setup, shop_tokens
 
 logger = Logger(service="app-home")
 
 PATCH_ID_TOKEN_PATH = "/auth/patch-id-token"  # noqa: S105 - a URL path, not a secret
+PEY_API_PATH = "/app/api/pey"
 _SHOP_DOMAIN = re.compile(r"^[a-z0-9][a-z0-9-]*\.myshopify\.com$")
 _AWS_CONFIG = Config(connect_timeout=1, read_timeout=2, retries={"max_attempts": 2, "mode": "standard"})
 
@@ -38,25 +44,70 @@ _AWS_CONFIG = Config(connect_timeout=1, read_timeout=2, retries={"max_attempts":
 # checked Dec 1, 2026: `polaris-1.js` is the stable Polaris 1 channel; App Bridge is unversioned).
 APP_BRIDGE = "https://cdn.shopify.com/shopifycloud/app-bridge.js"
 POLARIS = "https://cdn.shopify.com/shopifycloud/polaris-1.js"
-PAGE = f"""<!doctype html>
+PAGE = Template("""<!doctype html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="shopify-api-key" content="{{client_id}}">
-<script src="{APP_BRIDGE}"></script>
-<script src="{POLARIS}"></script>
+<meta name="shopify-api-key" content="$client_id">
+<script src="$app_bridge"></script>
+<script src="$polaris"></script>
 <title>AR2P Checkout</title>
 </head>
 <body>
 <s-page heading="AR2P Checkout">
-<s-section heading="Configura AR2P Checkout">
-<s-paragraph>Pronto podrás conectar tu llave de pey y aceptar pagos con CoDi.</s-paragraph>
+<s-section heading="Conecta pey">
+<s-paragraph>Paso 1. En portal.pey.mx crea una llave de API solo para esta tienda y pégala aquí.
+pey permite una sola
+URL de webhook por llave, así que no uses la llave de otra integración.</s-paragraph>
+<s-password-field id="pey-key" label="Llave de API de pey" autocomplete="off"></s-password-field>
+<s-paragraph id="pey-key-status">$key_status</s-paragraph>
+<s-paragraph>Paso 2. Copia esta URL y pégala en
+portal.pey.mx → Desarrollador → ⚙ en tu API Key → URL del Webhook.
+Luego pega aquí el secreto del webhook que te muestra pey.</s-paragraph>
+<s-text type="strong" id="pey-webhook-url">$webhook_url</s-text>
+<s-password-field id="pey-whsec" label="Secreto del webhook (whsec_…)" autocomplete="off"></s-password-field>
+<s-paragraph id="pey-whsec-status">$secret_status</s-paragraph>
+<s-paragraph id="pey-error" tone="critical"></s-paragraph>
+<s-button id="pey-save" variant="primary">Guardar</s-button>
 </s-section>
 </s-page>
+<script>
+// Inline is allowed: verify_app_home_req's CSP sets only frame-ancestors.
+// Responses go in via textContent only.
+document.getElementById("pey-save").addEventListener("click", async () => {
+  const btn = document.getElementById("pey-save");
+  const err = document.getElementById("pey-error");
+  const key = document.getElementById("pey-key");
+  const whsec = document.getElementById("pey-whsec");
+  btn.loading = true;
+  err.textContent = "";
+  try {
+    const res = await fetch("/app/api/pey", {
+      method: "POST",
+      headers: {"Authorization": "Bearer " + (await shopify.idToken()), "Content-Type": "application/json"},
+      body: JSON.stringify({apiKey: key.value || "", webhookSecret: whsec.value || ""}),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      err.textContent = out.message || "No pudimos guardar. Intenta de nuevo.";
+      return;
+    }
+    key.value = "";
+    whsec.value = "";
+    document.getElementById("pey-key-status").textContent = out.keyStatus;
+    document.getElementById("pey-whsec-status").textContent = out.secretStatus;
+    shopify.toast.show("Guardado");
+  } catch (e) {
+    err.textContent = "No pudimos guardar. Intenta de nuevo.";
+  } finally {
+    btn.loading = false;
+  }
+});
+</script>
 </body>
 </html>
-"""
+""")
 
 
 _app = shop_tokens.shopify_app
@@ -64,6 +115,15 @@ _app = shop_tokens.shopify_app
 
 def _http(res: Res, extra_headers: dict[str, str] | None = None) -> dict[str, Any]:
     return {"statusCode": res.status, "headers": {**res.headers, **(extra_headers or {})}, "body": res.body}
+
+
+def _json_body(event: dict[str, Any]) -> dict[str, Any]:
+    raw = event.get("body") or ""
+    try:
+        data = json.loads(base64.b64decode(raw) if event.get("isBase64Encoded") else raw)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _unauthorized() -> dict[str, Any]:
@@ -117,7 +177,19 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
     shop = shop_tokens.domain(str(result.shop))
     logger.append_keys(shop=shop)
-    if not shop_tokens.has_fresh_token(shop_tokens.get(shop)):
+    if path == PEY_API_PATH:
+        # Bearer only: a document request (id_token in the query) must not write. CSRF: the bearer ID token.
+        if request["method"] != "POST" or "authorization" not in headers:
+            return {"statusCode": 405, "headers": {}, "body": ""}
+        status, out = pey_setup.handle(shop, _json_body(event))
+        return {
+            "statusCode": status,
+            "headers": {"Content-Type": "application/json"},
+            "body": json.dumps(out),
+        }
+
+    item = shop_tokens.get(shop)
+    if not shop_tokens.has_fresh_token(item):
         started_at = datetime.now(UTC)
         with httpx.Client(timeout=5) as client:
             exchange = app.exchange_using_token_exchange(
@@ -142,8 +214,19 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             "Offline token stored",
             extra={"event": "shop.installed", "expiring": exchange.access_token.expires is not None},
         )
+        item = shop_tokens.get(shop)
 
-    body = PAGE.format(client_id=html.escape(os.environ["SHOPIFY_CLIENT_ID"], quote=True))
+    key_status, secret_status = pey_setup.statuses(item)
+    shop_key = (item or {}).get("shopKey", {}).get("S", "")
+    values = {
+        "client_id": os.environ["SHOPIFY_CLIENT_ID"],
+        "app_bridge": APP_BRIDGE,
+        "polaris": POLARIS,
+        "webhook_url": f"https://{event['requestContext']['domainName']}/pey/webhooks/{shop_key}",
+        "key_status": key_status,
+        "secret_status": secret_status,
+    }
+    body = PAGE.substitute({k: html.escape(v, quote=True) for k, v in values.items()})
     return {
         "statusCode": 200,
         "headers": {

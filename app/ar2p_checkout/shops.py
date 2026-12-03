@@ -3,7 +3,7 @@
 Secret attributes (`peyApiKey`, `peyWebhookSecret`, `accessToken`) are DynamoDB Binary values holding a KMS
 ciphertext made with `kms.encrypt(KeyId=<the stage CMK>, Plaintext=..., EncryptionContext={"shop": <domain>,
 "attr": <attribute name>})`. The encryption context binds a ciphertext to its shop and attribute, so a value
-copied onto another shop's row won't decrypt. Onboarding (not built yet) must write them the same way.
+copied onto another shop's row won't decrypt. Onboarding (`pey_setup.save`) writes the Pey ones the same way.
 """
 
 from __future__ import annotations
