@@ -269,7 +269,9 @@ Manual, by Jose ([architecture.md §8](../architecture.md#8-environments-and-dep
    clean ar2p ([ADR 007](../adr/007-ar2p-local-path-dependency.md), `infra/ar2p_checkout_infra/lambda_code.py`), runs
    `make check` (with the ar2p tests), deploys with `--require-approval broadening`, tags the stack `commit=<sha>` and
    `ar2pCommit=<sha>`, and removes the worktrees. Put both printed SHAs in the deploy note. Never deploy from a working
-   tree: it can hold uncommitted or unmerged code (readiness S8).
+   tree: it can hold uncommitted or unmerged code (readiness S8). A security-sensitive change (IAM/KMS broadening) stops
+   without a TTY after printing its diff; read it, then rerun with `CDK_REQUIRE_APPROVAL=never` only if it's what the
+   reviewed PR intended.
 2. Prod adds `-c ucp_platform_profile=… -c ucp_platform_issuer=… -c ucp_platform_jwks=…` and refuses to synth
    without them (`PROD_CONTEXT` in `app_stack.py`). To preview first, run `cdk diff` with the same context from a
    clean worktree.

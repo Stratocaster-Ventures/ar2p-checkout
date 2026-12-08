@@ -6,6 +6,8 @@
 #   AR2P defaults to the sibling ../ar2p. AWS credentials in the environment (AWS_PROFILE=ar2p AWS_REGION=us-east-2).
 #   Prod needs Jose's go and the PROD_CONTEXT values (app_stack.py). The stack is tagged commit=<sha> and
 #   ar2pCommit=<sha>; the script prints both for the deploy note.
+# Security-sensitive changes (IAM/KMS broadening) need a TTY to approve. Unattended, set CDK_REQUIRE_APPROVAL=never
+# only after reading that security diff (run once without it: it prints the diff and stops).
 set -euo pipefail
 stage=${1:?usage: scripts/deploy_clean.sh <stage> [-c key=value ...]}
 shift
@@ -34,5 +36,5 @@ make ar2p-link AR2P="$tmp/ar2p"
 make check  # the CI gate (here with the ar2p tests too), on exactly the code that ships
 cd infra
 npx --yes aws-cdk@2 deploy "AR2PCheckoutApp-$stage" -c stage="$stage" -c gitSha="$sha" -c ar2pSha="$ar2p_sha" "$@" \
-  --require-approval broadening
+  --require-approval "${CDK_REQUIRE_APPROVAL:-broadening}"
 echo "deployed AR2PCheckoutApp-$stage from ar2p-checkout@$sha with ar2p@$ar2p_sha"
