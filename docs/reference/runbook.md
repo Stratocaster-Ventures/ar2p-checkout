@@ -269,7 +269,9 @@ Manual, by Jose ([architecture.md §8](../architecture.md#8-environments-and-dep
 1. `AR2P=/path/to/ar2p scripts/deploy_clean.sh <stage> -c shopifyClientId=<client_id> [-c …]` (AWS credentials in
    the environment). It makes fresh detached worktrees of `origin/main` of **both** repos, links `vendor/ar2p` to the
    clean ar2p ([ADR 007](../adr/007-ar2p-local-path-dependency.md), `infra/ar2p_checkout_infra/lambda_code.py`), runs
-   `make check` (with the ar2p tests), deploys with `--require-approval broadening`, tags the stack `commit=<sha>` and
+   `make check` (with the ar2p tests), synthesizes, uploads any zip asset S3 doesn't have with the AWS CLI (cdk's own
+   asset upload stalled for over an hour on Dec 8; check `describe-stacks`, not the local command, if a deploy seems
+   stuck), deploys that synthesized app with `--require-approval broadening`, tags the stack `commit=<sha>` and
    `ar2pCommit=<sha>`, and removes the worktrees. Put both printed SHAs in the deploy note. Never deploy from a working
    tree: it can hold uncommitted or unmerged code (readiness S8). A security-sensitive change (IAM/KMS broadening) stops
    without a TTY after printing its diff; read it, then rerun with `CDK_REQUIRE_APPROVAL=never` only if it's what the
