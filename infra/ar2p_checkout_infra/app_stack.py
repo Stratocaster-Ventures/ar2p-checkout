@@ -1,5 +1,6 @@
 import re
 from typing import Any
+from urllib.parse import urlparse
 
 import aws_cdk as cdk
 from aws_cdk import aws_apigatewayv2 as apigw
@@ -24,6 +25,8 @@ from ar2p_checkout_infra.app_home import AppHome
 from ar2p_checkout_infra.lambda_code import app_code
 from ar2p_checkout_infra.ucp_api import add_ucp_api
 
+SIM_PHONE = "0000000001"  # the Pey simulator's "pays after N s" placeholder, the only phone a double charges
+
 
 def pey_live_env(node: Any, stage: str) -> dict[str, str]:
     """Env for a non-prod stage deployed with `-c peyLive=true` (ADR 010).
@@ -41,6 +44,18 @@ def pey_live_env(node: Any, stage: str) -> dict[str, str]:
     if node.try_get_context("pey_base_url"):
         raise ValueError("peyLive=true and pey_base_url are exclusive: live Pey or a Pey double, not both")
     return {"PEY_LIVE": "1", "CODI_TEST_PHONE": phone}
+
+
+def pey_double_env(node: Any, stage: str) -> dict[str, str]:
+    """`-c pey_base_url=https://…`: a non-prod stage talks to a Pey double (ADR 011). The worker then sends
+    a fake key, and the only phone it may charge is the simulator's placeholder."""
+    url = str(node.try_get_context("pey_base_url") or "")
+    if stage == "prod" or not url:
+        return {}
+    parts = urlparse(url)
+    if parts.scheme != "https" or (parts.hostname or "").rstrip(".").endswith("pey.mx"):
+        raise ValueError("pey_base_url must be an https Pey double, never the live Pey API")
+    return {"PEY_BASE_URL": url, "CODI_TEST_PHONE": SIM_PHONE}
 
 
 class CheckoutAppStack(cdk.Stack):
@@ -376,9 +391,7 @@ class CheckoutAppStack(cdk.Stack):
         }
         # Non-prod talks to whatever Pey double `-c pey_base_url=…` names; without it the client refuses
         # the live API (fail closed). The live cap stays 0.01 MXN outside prod (CLAUDE.md §0.2).
-        pey_base_url = self.node.try_get_context("pey_base_url")
-        if pey_base_url and not prod:
-            worker_env["PEY_BASE_URL"] = pey_base_url
+        worker_env |= pey_double_env(self.node, stage)  # the simulator behind a tunnel (ADR 011)
         if not prod:
             worker_env["PEY_MAX_LIVE_AMOUNT"] = "0.01"
         worker_env |= pey_live_env(self.node, stage)  # opt-in live Pey outside prod (ADR 010)

@@ -31,6 +31,7 @@ from ar2p_checkout.shops import Shop, ShopStore
 
 logger = Logger(service="worker")
 metrics = Metrics()  # namespace from POWERTOOLS_METRICS_NAMESPACE = AR2PCheckout/{stage}
+SIM_KEY = "sim-key-not-real"  # what a Pey double (ADR 011) gets instead of the shop's key
 _AWS_CONFIG = Config(connect_timeout=2, read_timeout=5, retries={"max_attempts": 3, "mode": "standard"})
 
 
@@ -39,8 +40,9 @@ def pey_client(shop: Shop) -> PeyClient:
     ADR 010); outside prod the client's money guards hold either way (0.01 MXN, only `CODI_TEST_PHONE`)."""
     stage = os.environ["STAGE"]
     test_phone = os.environ.get("CODI_TEST_PHONE")
+    double = stage != "prod" and "PEY_BASE_URL" in os.environ
     return PeyClient(
-        shop.secret("peyApiKey"),
+        SecretStr(SIM_KEY) if double else shop.secret("peyApiKey"),  # a Pey double never sees the real key
         base_url=os.environ.get("PEY_BASE_URL", LIVE_BASE_URL),
         live=pey_setup.pey_live(),
         stage=stage,
