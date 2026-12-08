@@ -31,7 +31,7 @@ query CatalogSearch($first: Int!, $query: String!, $after: String) {
       title
       description
       status
-      onlineStoreUrl
+      publishedAt
       variants(first: 10) { nodes { id title price availableForSale } }
     }
     pageInfo { hasNextPage endCursor }
@@ -45,7 +45,7 @@ query VariantsForCheckout($ids: [ID!]!) {
     ... on ProductVariant {
       id
       availableForSale
-      product { status onlineStoreUrl }
+      product { status publishedAt }
     }
   }
 }
@@ -268,7 +268,8 @@ def sellable_variants(admin: ShopifyAdmin, ids: list[str]) -> set[str]:
         if n
         and n.get("availableForSale")
         and (n.get("product") or {}).get("status") == "ACTIVE"
-        and (n.get("product") or {}).get("onlineStoreUrl")
+        # publishedAt, not onlineStoreUrl: a password-protected store (every dev store) has no URL
+        and (n.get("product") or {}).get("publishedAt")
     }
 
 

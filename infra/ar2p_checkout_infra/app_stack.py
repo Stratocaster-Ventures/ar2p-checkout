@@ -48,14 +48,15 @@ def pey_live_env(node: Any, stage: str) -> dict[str, str]:
 
 def pey_double_env(node: Any, stage: str) -> dict[str, str]:
     """`-c pey_base_url=https://…`: a non-prod stage talks to a Pey double (ADR 011). The worker then sends
-    a fake key, and the only phone it may charge is the simulator's placeholder."""
+    a fake key, the only phone it may charge is the simulator's placeholder; the cap is Pey's own limit."""
     url = str(node.try_get_context("pey_base_url") or "")
     if stage == "prod" or not url:
         return {}
     parts = urlparse(url)
     if parts.scheme != "https" or (parts.hostname or "").rstrip(".").endswith("pey.mx"):
         raise ValueError("pey_base_url must be an https Pey double, never the live Pey API")
-    return {"PEY_BASE_URL": url, "CODI_TEST_PHONE": SIM_PHONE}
+    # A double moves no money and gets a fake key, so the $0.01 live cap would only block demo-priced carts.
+    return {"PEY_BASE_URL": url, "CODI_TEST_PHONE": SIM_PHONE, "PEY_MAX_LIVE_AMOUNT": "1000000"}
 
 
 class CheckoutAppStack(cdk.Stack):
@@ -389,12 +390,12 @@ class CheckoutAppStack(cdk.Stack):
             "POWERTOOLS_SERVICE_NAME": "worker",  # the `service` dimension of ChargeNeedsAttention
             "POWERTOOLS_METRICS_NAMESPACE": f"AR2PCheckout/{stage}",
         }
-        # Non-prod talks to whatever Pey double `-c pey_base_url=…` names; without it the client refuses
-        # the live API (fail closed). The live cap stays 0.01 MXN outside prod (CLAUDE.md §0.2).
-        worker_env |= pey_double_env(self.node, stage)  # the simulator behind a tunnel (ADR 011)
+        # Outside prod: live Pey only by opt-in (ADR 010, cap 0.01 MXN, CLAUDE.md §0.2); a Pey double only
+        # via `-c pey_base_url=…` (ADR 011: fake key, simulator phone, Pey's own limit); else fail closed.
         if not prod:
             worker_env["PEY_MAX_LIVE_AMOUNT"] = "0.01"
         worker_env |= pey_live_env(self.node, stage)  # opt-in live Pey outside prod (ADR 010)
+        worker_env |= pey_double_env(self.node, stage)  # the simulator behind a tunnel (ADR 011)
         worker_fn = lambda_.Function(
             self,
             "Worker",

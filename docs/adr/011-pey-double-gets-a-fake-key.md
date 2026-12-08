@@ -16,6 +16,8 @@ set no test phone, so every push was refused.
   simulator's "pays after N s" placeholder) on the worker and the UCP API.
 - Outside prod, `worker.pey_client` sends `sim-key-not-real` whenever `PEY_BASE_URL` is set, so the merchant's key
   never reaches a double or a tunnel.
+- With a double, `PEY_MAX_LIVE_AMOUNT` is Pey's own limit (1,000,000 MXN) instead of 0.01: no money can move
+  (fake key, never a `pey.mx` host), and demo carts cost more than a centavo. The phone guard stays.
 - Synth fails for a non-https URL or any `pey.mx` host, and when `peyLive=true` is set as well (ADR 010).
 - The platform side is `ar2p` ADR 009. Run book: `ar2p` `docs/reference/testing.md` §5b.
 
