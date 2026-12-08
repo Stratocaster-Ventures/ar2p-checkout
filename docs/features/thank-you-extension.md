@@ -17,13 +17,16 @@ only has to show its state. `GET /ext/charges?order_id=<order GID>` (`ext_api.py
 - Verifies the session token with `verify_checkout_ui_ext_req`. The shop comes only from its `dest`.
 - Accepts only `gid://shopify/Order/<n>` (`OrderConfirmationApi.order.id`, "a GID in the GraphQL Admin API"). It
   reads the order's head charge, `Charges` `GetItem` only, and returns `{status, amountCentavos, expiresAt?}`:
-  `requested`, `paid`, `paid_review` (NEEDS_ATTENTION: never shown as a failure), `expired`, `failed`, `refunded`, or
-  `none` (not a CoDi order yet). No phone, no Pey ids.
+  `pending` (CREATED: not sent yet, so the block shows nothing), `requested`, `paid`, `checking` (NEEDS_ATTENTION:
+  money may or may not have moved, so the copy is neutral, never "paid" or "failed"), `expired`, `failed`,
+  `refunded`, or `none` (not a CoDi order yet). No phone, no Pey ids. Every answer carries
+  `Access-Control-Allow-Origin: *`, because the extension runs on another origin and the bearer token authenticates.
 - It can't trigger a push, so the abuse limits below (60 min, ≤ 3 sends) only matter for the planned send/resend
   routes.
 
-The block polls every 3 s while `requested`, and for up to 30 s while `none` (orders/create may land after the page
-renders). Otherwise it renders nothing. Copy: "Revisa tu celular" with the amount and a countdown, "Pagado ✓", "La
+The block polls every 3 s while `requested`, until `expiresAt` + 1 min (or 15 min with no expiry), and for up to
+60 s while `none`/`pending` (orders/create and the push may land after the page renders). It stops after 5
+consecutive errors, and otherwise renders nothing. Copy: "Revisa tu celular" with the amount and a countdown, "Pagado ✓", "La
 solicitud venció" and "No pudimos enviar la solicitud CoDi". The API URL is the dev stage's (a constant in
 `ThankYou.jsx`). Publishing needs the `network_access` request approved in the Dev Dashboard.
 

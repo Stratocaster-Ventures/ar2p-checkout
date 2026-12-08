@@ -5,7 +5,9 @@ import {useEffect, useState} from 'preact/hooks';
 // The app's API (dev stage). Read-only: it reports the order's CoDi state and never sends a request.
 const API = 'https://jc03e77qk5.execute-api.us-east-2.amazonaws.com/ext/charges';
 const POLL_MS = 3000;
-const FIND_FOR_MS = 30000; // orders/create may land a few seconds after this page renders
+const FIND_FOR_MS = 60000; // orders/create (and the push) may land a little after this page renders
+const MAX_MS = 15 * 60 * 1000; // hard stop when the request has no expiry
+const MAX_ERRORS = 5;
 
 export default function extension() {
   render(<CodiStatus />, document.body);
@@ -25,19 +27,26 @@ function CodiStatus() {
     const started = Date.now();
     let timer = setTimeout(() => {}, 0);
     let stopped = false;
+    let errors = 0;
     async function poll() {
       try {
         const token = await shopify.sessionToken.get();
         const res = await fetch(`${API}?order_id=${encodeURIComponent(orderId)}`, {
           headers: {Authorization: `Bearer ${token}`},
         });
-        const body = res.ok ? await res.json() : {status: 'unknown', amountCentavos: 0, expiresAt: ''};
+        if (!res.ok) throw new Error(String(res.status));
+        const body = await res.json();
         if (stopped) return;
+        errors = 0;
         setView(body);
-        const live = body.status === 'requested' || (body.status === 'none' && Date.now() - started < FIND_FOR_MS);
+        const elapsed = Date.now() - started;
+        const until = body.expiresAt ? Date.parse(body.expiresAt) + 60000 : started + MAX_MS;
+        const waiting = body.status === 'none' || body.status === 'pending';
+        const live = body.status === 'requested' ? Date.now() < until : waiting && elapsed < FIND_FOR_MS;
         if (live) timer = setTimeout(poll, POLL_MS);
       } catch (_) {
-        if (!stopped) timer = setTimeout(poll, POLL_MS * 2);
+        errors += 1;
+        if (!stopped && errors < MAX_ERRORS) timer = setTimeout(poll, POLL_MS * 2);
       }
     }
     poll();
@@ -79,10 +88,10 @@ function CodiStatus() {
       </s-banner>
     );
   }
-  if (view.status === 'paid_review') {
+  if (view.status === 'checking') {
     return (
-      <s-banner tone="info" heading="Recibimos tu pago">
-        <s-text>Estamos confirmándolo con la tienda. No necesitas hacer nada más.</s-text>
+      <s-banner tone="info" heading="Estamos verificando tu pago">
+        <s-text>La tienda revisará el estado de tu solicitud CoDi y te contactará si hace falta algo.</s-text>
       </s-banner>
     );
   }
@@ -100,5 +109,5 @@ function CodiStatus() {
       </s-banner>
     );
   }
-  return null; // loading, not a CoDi order, or unknown: show nothing rather than a wrong state
+  return null; // loading, pending (not sent yet), not a CoDi order: show nothing rather than a wrong state
 }

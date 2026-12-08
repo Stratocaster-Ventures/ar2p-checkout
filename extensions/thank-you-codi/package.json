@@ -5,6 +5,7 @@
   "license": "UNLICENSED",
   "dependencies": {
     "preact": "^10.27.0",
-    "@shopify/ui-extensions": "2026.10.x"
+    "@shopify/ui-extensions": "2026.10.x",
+    "@preact/signals": "^2.0.0"
   }
 }

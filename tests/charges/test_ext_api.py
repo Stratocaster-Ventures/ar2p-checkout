@@ -13,7 +13,7 @@ from shopify_app import ShopifyApp
 
 from ar2p_checkout import ext_api
 from ar2p_checkout.charges import Charge, ChargeRepository
-from ar2p_checkout.charges.fsm import Event
+from ar2p_checkout.charges.fsm import Event, State
 from tests.charges.conftest import SHOP
 
 CLIENT_ID = "test-client-id"
@@ -93,3 +93,24 @@ def test_only_order_gids_are_accepted(world: ChargeRepository, order_id: str | N
 def test_cors_preflight_is_answered_without_a_token(world: ChargeRepository) -> None:
     r = call(None, None, method="OPTIONS")
     assert r["statusCode"] == 204 and r["headers"].get("Access-Control-Allow-Origin") == "*"
+
+
+@pytest.mark.parametrize(
+    ("order_id", "bearer", "status"),
+    [("gid://shopify/Order/1042", "ok", 200), ("1042", "ok", 400), ("gid://shopify/Order/1042", None, 401)],
+)
+def test_every_answer_is_readable_cross_origin(
+    world: ChargeRepository, order_id: str, bearer: str | None, status: int
+) -> None:
+    # Review of #16: the browser hides any response without this header from the extension's fetch.
+    r = call(order_id, token() if bearer else None)
+    assert r["statusCode"] == status and r["headers"].get("Access-Control-Allow-Origin") == "*"
+
+
+@pytest.mark.parametrize("state", list(State))
+def test_every_state_has_a_view_and_none_misleads(state: State) -> None:
+    v = ext_api.VIEW[state]
+    if state in (State.CREATED, State.NEEDS_ATTENTION):  # nothing sent yet / money uncertain
+        assert v not in ("requested", "paid", "failed"), state
+    if v == "paid":
+        assert state in (State.PAID, State.SETTLED)

@@ -24,14 +24,16 @@ logger = Logger(service="ext-api")
 
 # The buyer-facing state of the order's current CoDi request.
 VIEW = {
-    State.CREATED: "requested",  # the push is being sent; show "Revisa tu celular" already
+    # Not sent yet (being sent, a retryable Pey error, autoSend off): never ask the buyer to approve.
+    State.CREATED: "pending",
     State.REQUESTED: "requested",
     State.PAID: "paid",
     State.SETTLED: "paid",
     State.EXPIRED: "expired",
-    State.SUPERSEDED: "requested",  # a resend replaced it; the head charge is the new one
+    State.SUPERSEDED: "requested",  # unreachable for the head charge (always the newest); kept total
     State.FAILED: "failed",
-    State.NEEDS_ATTENTION: "paid_review",  # money arrived but needs a human; never say "failed"
+    # Money may or may not have moved (uncertain push, amount mismatch): neutral, never "paid" or "failed".
+    State.NEEDS_ATTENTION: "checking",
     State.REFUNDED_MANUAL: "refunded",
 }
 _ORDER_ID = re.compile(r"^gid://shopify/Order/(\d{1,20})$")
@@ -73,7 +75,9 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         "body": "",
     }
     result = _app().verify_checkout_ui_ext_req(request)
-    cors = dict(result.response.headers or {})
+    # The library sets CORS headers only on the OPTIONS 204; the extension (another origin) needs them on
+    # every answer or the browser hides it. `*` is safe: the bearer token, not cookies, authenticates.
+    cors = {"Access-Control-Allow-Origin": "*", **(result.response.headers or {})}
     if request["method"] == "OPTIONS":  # CORS preflight: the library builds the 204
         return {"statusCode": result.response.status, "headers": cors, "body": ""}
     if not result.ok or result.shop is None:
