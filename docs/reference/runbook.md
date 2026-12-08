@@ -1,0 +1,290 @@
+# Operator runbook
+
+What to do when an alarm fires, a charge needs a human, a secret must rotate, payments must stop, or money must go
+back. Every step below is grounded in the code it cites. Where the app has no control, this page says so and gives the
+real fallback. Gaps are tracked in [open-questions.md](../open-questions.md).
+
+Rules that apply to every step:
+
+- **Never print a secret.** Not the Pey key, a `whsec_…` secret, the Shopify client secret or a token. Check an env
+  var with `test -n "$VAR" && echo set`. Never `env`, `printenv` or `echo`.
+- **Never print a message body or an order.** They hold buyer phones, names and addresses. Print only the fields named
+  below. Phones in notes are `55XXXXXXXX`.
+- **Never call the live Pey API** from a laptop to "check". Pey has no sandbox. The merchant checks their own Pey
+  account.
+- **Deploys and live runs need Jose's go** (`CLAUDE.md`, [architecture.md §8](../architecture.md#8-environments-and-deployment)).
+
+## 0. Setup
+
+```sh
+export AWS_PROFILE=ar2p AWS_REGION=us-east-2 STAGE=prod   # or dev
+# Physical id of a stack resource: res <logical-id prefix> <CloudFormation type>
+res() {
+  aws cloudformation list-stack-resources --stack-name "AR2PCheckoutApp-$STAGE" --output text \
+    --query "StackResourceSummaries[?starts_with(LogicalResourceId,'$1') && ResourceType=='$2'].PhysicalResourceId"
+}
+DLQ_URL=$(res JobsDlq AWS::SQS::Queue)
+CHARGES=$(res Charges AWS::DynamoDB::GlobalTable)
+SHOPS=$(res Shops AWS::DynamoDB::GlobalTable)
+```
+
+Logical ids come from `infra/ar2p_checkout_infra/app_stack.py`, `ucp_api.py` and `app_home.py`. Alarm and log group
+names are generated with the stack name as prefix:
+
+```sh
+aws cloudwatch describe-alarms --alarm-name-prefix "AR2PCheckoutApp-$STAGE" \
+  --query 'MetricAlarms[].[AlarmName,StateValue]' --output table
+aws logs describe-log-groups --log-group-name-prefix "AR2PCheckoutApp-$STAGE" \
+  --query 'logGroups[].logGroupName' --output text
+```
+
+## 1. Alarms
+
+All alarms notify the SNS topic `ar2p-checkout-{stage}-alerts` (`app_stack.py`, `Alerts`). The topic has **no
+subscription in code**: someone must subscribe after each new deploy, or alarms reach no one
+([architecture.md §9](../architecture.md#9-observability)). In prod the `ar2p-monthly` budget ($20, 80% actual /
+100% forecast) also publishes there.
+
+Every alarm is "> threshold in one period", missing data = OK. Logs are Powertools JSON with an `event` field, so
+filter on `event` in CloudWatch Logs Insights.
+
+| Alarm | Means | First checks |
+|-------|-------|--------------|
+| `JobsDlqNotEmpty` | A job failed 5 receives on the `jobs` queue and moved to the DLQ (14-day retention) | §1.1 below. Then the Worker log group: `event = "job.failed"` |
+| `ChargeNeedsAttention` | At least one charge entered `NEEDS_ATTENTION` in 5 min (metric `AR2PCheckout/{stage}` `ChargeNeedsAttention`, `service=worker`, emitted by `worker._needs_attention`). Also fires for a charge expired because its shop was uninstalled (`payment.expiry_check`, state `EXPIRED`, error `shop_uninstalled`) | §2 |
+| `SweepFailures` | A 5-min sweep step failed in 15 min (`payment.sweep`). No DLQ: the next tick retries | Worker log group: `event = "sweep.failed"` (has `chargeId`). Repeated failures on one charge: look at that charge (§2.1) |
+| `WorkerErrors` | The worker Lambda itself errored (import, timeout, out of memory). Per-record failures are reported in `batchItemFailures` and don't count here | Worker log group, `level = "ERROR"`; Lambda console metrics for `Duration` near 60 s |
+| `UcpApiErrors` | The UCP Lambda errored (agent path) | UcpApi log group. `event = "ucp.config_invalid"` means the platform allowlist context is bad and every agent route answers 403 (`ucp/api.py`) |
+| `ShopifyWebhooksErrors`, `PeyWebhooksErrors`, `ExtApiErrors`, `AppHomeErrors` | That Lambda errored | Its log group. App home answers 500 without `shopifyClientId` context (`infra/.../app_home.py`) |
+| `ShopifyWebhooksEnqueueFailed`, `PeyWebhooksEnqueueFailed` | `event = "webhook.enqueue_failed"`: the SQS send failed, the handler answered 500, the sender retries. Lambda errors don't see it | SQS health in the Region, the Lambda's `sqs:SendMessage` grant, throttling. Nothing is lost while the sender keeps retrying |
+| `ShopifyWebhooksSignatureInvalid` | More than 5 `webhook.signature_invalid` in 5 min | A burst right after a Shopify client secret rotation: containers still hold the old secret (§3.3). Otherwise a scanner; the 401s are the defense |
+| `PeyWebhooksSignatureInvalid` | More than 5 `webhook.signature_invalid` in 5 min | Same log event for an unknown `shopKey`, an uninstalled shop (no secret) and a bad signature (`pey_webhooks.py`). Right after a merchant rotated `whsec_…`: Pey and the stored secret disagree (§3.2). Otherwise a scanner |
+
+There is **no alarm** for charges stuck in `PAID` (Q-STUCK-PAID-ALARM) or for a stock of charges sitting in
+`NEEDS_ATTENTION`: the alarm counts transitions (C11). Check §2.1 after any `ChargeNeedsAttention` alert.
+
+### 1.1 Inspect the DLQ safely
+
+Message types are in `worker.py` (`dispatch`): `SHOPIFY_WEBHOOK` (`topic`, `shop`, `payload` = the raw order with
+PII), `PEY_PAID` (`shop`, `transactionId`, `amountCentavos`, `chargeId`), `EXPIRY_CHECK` (`chargeId`), `SWEEP`. Print
+only routing fields:
+
+```sh
+aws sqs receive-message --queue-url "$DLQ_URL" --max-number-of-messages 10 --visibility-timeout 0 \
+  --attribute-names ApproximateReceiveCount --output json \
+  | jq -c '.Messages[]? | (.Body | fromjson | {type, topic, shop, chargeId}) + {receives: .Attributes.ApproximateReceiveCount}'
+```
+
+`--visibility-timeout 0` leaves the messages visible. Never pipe `.Body` whole to the terminal or a file.
+
+### 1.2 Redrive
+
+1. Find the cause first (the Worker log group around the message's time, `event = "job.failed"`). Redriving an
+   unfixed failure sends it back to the DLQ after 5 more receives.
+2. Redrive is safe to repeat: every handler is idempotent (state + version conditions, the push-intent lease of
+   [ADR 008](../adr/008-push-intent-lease.md), `orderMarkAsPaid` at most once per order).
+3. Move the messages back to the `jobs` queue (the destination defaults to the original source queue):
+
+   ```sh
+   DLQ_ARN=$(aws sqs get-queue-attributes --queue-url "$DLQ_URL" --attribute-names QueueArn \
+     --query Attributes.QueueArn --output text)
+   aws sqs start-message-move-task --source-arn "$DLQ_ARN"
+   aws sqs list-message-move-tasks --source-arn "$DLQ_ARN"
+   ```
+
+4. A `SHOPIFY_WEBHOOK` `orders/create` that died before any push leaves its charge in `CREATED`, and the sweeper
+   can't see it (Q-STUCK-CREATED). After the redrive, check that charge (§2.1). If the message can't succeed, don't
+   redrive it: handle the order by hand (§2.2) and let the message expire.
+
+## 2. A charge in `NEEDS_ATTENTION`
+
+`NEEDS_ATTENTION` means money may have moved but the app won't mark the order paid by itself
+([ADR 005](../adr/005-uncertain-push-needs-attention.md)). The app never acts on such a charge again: a later payment
+only logs `charge.paid_needs_attention` (`payment.record_payment`). A human decides.
+
+### 2.1 Find it
+
+The log line is the quickest source. Query the Worker **and** UcpApi log groups (the agent path sends pushes from the
+UCP Lambda through `worker.deps()`):
+
+```
+fields @timestamp, chargeId, shop, reason
+| filter event = "charge.needs_attention"
+| sort @timestamp desc
+```
+
+All charges in the state, from the `Charges` table (key `chargeId`; attributes are camelCase of
+`charges/fsm.py` `Charge`, `charges/repository.py`). Don't use GSI `byStateDue`: a charge without `expiresAt` (never
+pushed) isn't in it.
+
+```sh
+aws dynamodb scan --table-name "$CHARGES" \
+  --filter-expression '#s = :na OR (#s = :ex AND #e = :su)' \
+  --expression-attribute-names '{"#s":"state","#e":"error"}' \
+  --expression-attribute-values '{":na":{"S":"NEEDS_ATTENTION"},":ex":{"S":"EXPIRED"},":su":{"S":"shop_uninstalled"}}' \
+  --projection-expression 'chargeId, shop, orderId, amountCentavos, numRef, peyTransactionId, #s, #e, createdAt, paidAt' \
+  --output table
+```
+
+The filter also catches `EXPIRED` + `shop_uninstalled`, which fires the same alarm (`payment.expiry_check`). The
+projection leaves out `phoneEnc` and anything else that isn't listed. The order's head item is `chargeId = order#{shop}#{orderId}`.
+
+### 2.2 Resolve it
+
+Read `error` (set by `charges/fsm.py` `apply`) and the log `event` near it:
+
+| `error` / log event | What happened | Do |
+|---------------------|---------------|-----|
+| `push_outcome_unknown` | The Pey create call timed out or got a non-clean 5xx, or the worker died mid-push. The buyer may have a push on their phone | Ask the merchant to look in their pey account for a transaction with this amount and reference (`numRef`). Paid: mark the order paid by hand in Shopify admin. Not paid: the app can't resend (no resend from `NEEDS_ATTENTION`); the merchant collects another way or cancels the order |
+| `payment_on_unconfirmed_request` | Money arrived on a charge we never confirmed (`CREATED`, or `FAILED` after a 5xx Pey processed) | Merchant confirms the payment in pey. Order still open and amount right: mark paid by hand in Shopify admin |
+| `amount_mismatch` | The paid amount differs from the charge | Don't mark paid. Return the payment (§5) and collect the right amount another way |
+| `order_already_closed` + log `charge.total_changed` | The order was edited after the push; its total changed | Merchant decides: mark paid if they accept the paid amount, else return it (§5) |
+| `order_already_closed` + log `charge.shop_inactive` | Buyer paid, but the shop was uninstalled or its refresh token died, so we couldn't mark the order | Merchant reopens the app (new token), then marks the order paid by hand. The app won't retry |
+| `order_already_closed` (other) | A second paid charge for the same order, or the order was already paid or cancelled | Duplicate money: return the extra payment (§5) |
+| `EXPIRED` + `shop_uninstalled` (same alarm) | A pending push on a shop that was uninstalled; no poll was possible | Merchant checks pey for a payment. If paid, handle as above |
+
+Never edit `state` in DynamoDB by hand. Every write is conditional on `state` + `version`; a manual edit bypasses the
+FSM and the per-order settlement slot.
+
+There is no admin page for these charges yet: *Requieren atención* and its "record refund" action are planned
+([merchant-onboarding.md](../features/merchant-onboarding.md)). Until then nothing moves a charge to
+`REFUNDED_MANUAL` (Q-REFUND-RECORD). Leave it in `NEEDS_ATTENTION` and note the outcome on the Shopify order.
+
+## 3. Rotating secrets
+
+### 3.1 A shop's Pey API key
+
+1. Prefer a time with no charges in `REQUESTED` for that shop. Polling and expiry use the stored key, and whether a
+   new key of the same account sees the old transactions is unknown (Q-PEY-KEY-ROTATION).
+2. The merchant creates the new key in their pey account.
+3. The merchant opens the app in Shopify admin, pastes it into *Conecta pey* and saves. `POST /app/api/pey`
+   (`pey_setup.py`) validates it, checks it with Pey in prod (or on dev with `peyLive`), and overwrites the stored
+   ciphertext. Last write wins. The page shows only `••••` + last 4.
+4. Pey allows one webhook URL per key. The merchant sets the new key's webhook URL to the shop's
+   `PeyWebhooksUrlTemplate` stack output with their `shopKey` (unchanged by rotation).
+5. Revoke the old key in pey.
+
+### 3.2 A shop's Pey webhook secret (`whsec_…`)
+
+1. The merchant gets the new secret in pey and saves **only the secret** in *Conecta pey*. A secret-only save keeps
+   the stored key (`pey_setup.py`).
+2. The app stores one secret per shop, with no overlap. Deliveries signed with the other secret answer 401 until both
+   sides match, and `PeyWebhooksSignatureInvalid` may fire. The expiry poll still settles paid charges
+   (`payment.expiry_check`), so a missed webhook delays, it doesn't lose, a payment.
+
+### 3.3 The Shopify client secret
+
+The secret is in Secrets Manager as `/{stage}/ar2p-checkout/shopify-client-secret` (`app_stack.py`, imported by name,
+not created by CDK). Read by ShopifyWebhooks, ExtApi, AppHome, Worker and UcpApi. Each caches it per container
+(`shopify_webhooks._client_secret`, `shop_tokens.shopify_app`; `shortcut:` in code).
+
+1. Rotate it in the Shopify Dev Dashboard.
+2. Store the new value without putting it on a command line or in shell history: the Secrets Manager console, or
+   `aws secretsmanager put-secret-value --secret-id "/$STAGE/ar2p-checkout/shopify-client-secret" --secret-string file://<path>`
+   from a file you then delete. The file must have **no trailing newline** (`file://` stores the bytes exactly and
+   nothing strips the value, so a newline breaks every HMAC check and token refresh): write it with `printf %s`, and
+   check that `tail -c1 <path> | xxd` doesn't show `0a`.
+3. Force new containers on all five functions, for example:
+
+   ```sh
+   for p in ShopifyWebhooks ExtApi AppHomeFunction Worker UcpApi; do
+     aws lambda update-function-configuration --function-name "$(res "$p" AWS::Lambda::Function)" \
+       --description "client secret rotated $(date -u +%FT%TZ)" >/dev/null
+   done
+   ```
+
+4. Until step 3 finishes, webhooks fail HMAC (401, Shopify retries) and token refreshes fail. Watch
+   `ShopifyWebhooksSignatureInvalid`.
+
+The CMK `alias/ar2p-checkout-{stage}-secrets` that encrypts per-shop secrets has automatic yearly rotation
+(`enable_key_rotation=True`); nothing to do by hand.
+
+## 4. Disabling payments
+
+### 4.1 One shop
+
+| Path | Control that exists | Effect |
+|------|---------------------|--------|
+| Checkout | The merchant deactivates the manual payment method (default name "Pagar con CoDi (pey)") in Shopify admin payment settings | New orders don't carry the gateway; the worker ignores them (`payment.start_charge` compares `manualMethodName`) |
+| Checkout and agents | The merchant uninstalls the app | `app/uninstalled` sets `UNINSTALLED` and removes tokens and Pey secrets (`shop_tokens.mark_uninstalled`). The worker ignores the shop's orders, Pey webhooks get 401, UCP answers 404. A charge already paid but unsettled goes to `NEEDS_ATTENTION`; a pending one expires with `shop_uninstalled` (§2.2). The Pey key must be re-entered after reinstall |
+| Agents only | `agentSalesEnabled` on the shop's `Shops` row. No UI writes it yet (wizard step 6 is planned), so it is a direct DynamoDB update | `ucp/api.py` answers 404 on every UCP route when it isn't `true` |
+
+```sh
+aws dynamodb update-item --table-name "$SHOPS" --key '{"shop":{"S":"<shop>.myshopify.com"}}' \
+  --update-expression 'SET agentSalesEnabled = :f' --expression-attribute-values '{":f":{"BOOL":false}}' \
+  --condition-expression 'attribute_exists(shop)'   # a typo must fail, not create a stray "active" shop row
+```
+
+### 4.2 All shops
+
+**There is no global kill switch** (no flag, env var or setting checked by the worker or the UCP Lambda;
+Q-KILL-SWITCH). Fallbacks, all AWS-level, none designed or tested as a switch, all with Jose's go:
+
+1. **Stop the checkout worker:** disable its SQS event source mapping. No pushes, polls or settlements run; jobs wait
+   in `jobs` (default 4-day retention, so re-enable within that).
+
+   ```sh
+   aws lambda update-event-source-mapping --uuid "$(res WorkerSqsEventSource AWS::Lambda::EventSourceMapping)" --no-enabled
+   ```
+
+   Re-enable with `--enabled`. Paid charges settle on the next run.
+2. **Stop the agent path:** `aws lambda put-function-concurrency --function-name "$(res UcpApi AWS::Lambda::Function)"
+   --reserved-concurrent-executions 0`. Agents get errors; nothing is pushed. Undo with
+   `delete-function-concurrency`. The setting isn't in the stack, so **every redeploy keeps it**: the agent path stays
+   off until someone runs `delete-function-concurrency`.
+3. **Last resort:** ask each merchant to deactivate the payment method or uninstall (§4.1).
+
+Don't remove `peyApiKey` from rows to stop pushes: those orders become `FAILED` (`pey_not_configured`) with no way
+back (Q-PEY-NOT-CONFIGURED-RESEND).
+
+## 5. Refunds and disputes
+
+The app has **no refund API path**. Pey's spec (`spec/pey-openapi.json`) gives the app no refund call, and the code
+sends none. The FSM has `NEEDS_ATTENTION → REFUNDED_MANUAL` on `REFUND_RECORDED` (`charges/fsm.py`), but no handler or
+page fires that event yet (Q-REFUND-RECORD). The Thank-you block would show `refunded` for that state
+(`ext_api.py`).
+
+Manual path (the planned *Requieren atención* copy, [merchant-onboarding.md](../features/merchant-onboarding.md)):
+
+1. The merchant returns the payment from their bank app: "Devuelve el pago desde tu app bancaria (CoDi permite
+   devolver pagos recibidos)".
+2. The merchant records the refund on the order in Shopify admin. For a manual payment method Shopify only records
+   it; it moves no money.
+3. Note on the order what was returned and when. Leave the charge in `NEEDS_ATTENTION` until the record-refund action
+   exists.
+
+Disputes: no Pey dispute event is handled (only `codi.pn.payment_received`, `pey_webhooks.py`). A buyer dispute goes
+through their bank and the merchant, outside the app.
+
+Live test payments (0.01 MXN) are refunded the same way (live run L8, [testing.md §4](testing.md#4-live-001-jose-present-never-in-ci)).
+
+## 6. Dev only
+
+### 6.1 Deploying
+
+Manual, by Jose ([architecture.md §8](../architecture.md#8-environments-and-deployment)); never from CI.
+
+1. `git checkout main && git pull --ff-only`, then `make install`.
+2. `make ar2p-link AR2P=/path/to/ar2p` so the Lambda bundle includes the Pey client
+   ([ADR 007](../adr/007-ar2p-local-path-dependency.md), `infra/ar2p_checkout_infra/lambda_code.py`).
+3. `make check` and read its exit code.
+4. `cd infra && npx --yes aws-cdk@2 diff -c stage=dev -c shopifyClientId=<client_id>`, then `deploy` with the same
+   context. Prod adds `-c stage=prod -c ucp_platform_profile=… -c ucp_platform_issuer=… -c ucp_platform_jwks=…` and
+   refuses to synth without them (`PROD_CONTEXT` in `app_stack.py`).
+5. After a first deploy: subscribe to the alerts topic, point the Shopify TOML webhooks at the `ShopifyWebhooksUrl`
+   output ([reference/shopify.md §2](shopify.md#2-app-configuration)).
+
+Redact `CODI_TEST_PHONE` (`55XXXXXXXX`) before pasting a `cdk diff` anywhere.
+
+### 6.2 Which Pey the dev stack talks to
+
+Chosen at deploy time by context; switching is a redeploy.
+
+| Context | Effect | Source |
+|---------|--------|--------|
+| none | The Pey client refuses the live API (fail closed). Keys are saved unverified | `pey_setup.pey_live()`, [ADR 010](../adr/010-live-pey-outside-prod-by-opt-in.md) |
+| `-c peyLive=true -c codiTestPhone=$CODI_TEST_PHONE` | Live Pey from dev: `PEY_LIVE=1`, cap `PEY_MAX_LIVE_AMOUNT=0.01`, only `CODI_TEST_PHONE` may be charged. Real money: only after Jose says "go live" | `pey_live_env`, ADR 010 |
+| `-c pey_base_url=https://…` | Simulator mode: a Pey double behind a tunnel. The worker sends the fake key `sim-key-not-real`, the only payer is the placeholder `0000000001`, no money moves | `pey_double_env`, `worker.pey_client`, [ADR 011](../adr/011-pey-double-gets-a-fake-key.md); simulator steps in `ar2p` `docs/reference/testing.md` §5b |
+
+Synth fails for `peyLive` without a 10-digit phone, for both options together, and for a `pey_base_url` that isn't
+https or points at a `pey.mx` host. Prod ignores both.
