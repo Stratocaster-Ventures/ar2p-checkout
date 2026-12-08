@@ -442,3 +442,18 @@ def test_pey_live_on_dev_sets_live_env_and_keeps_the_guards(flag: Any) -> None:
 def test_pey_live_without_a_test_phone_or_with_a_double_fails_synth(context: dict[str, str]) -> None:
     with pytest.raises(ValueError, match="peyLive"):
         synth("dev", **context)
+
+
+def test_a_pey_double_on_dev_gets_only_the_simulator_phone(prod: Template) -> None:
+    envs = _envs(synth("dev", pey_base_url="https://sim.example.test"))
+    for handler in ("ar2p_checkout.worker.handler", "ar2p_checkout.ucp.api.handler"):
+        assert envs[handler]["PEY_BASE_URL"] == "https://sim.example.test"
+        assert envs[handler]["CODI_TEST_PHONE"] == "0000000001" and "PEY_LIVE" not in envs[handler]
+    for env in _envs(prod).values():
+        assert "PEY_BASE_URL" not in env
+
+
+@pytest.mark.parametrize("url", ["https://api.pey.mx", "http://sim.example.test"])
+def test_a_pey_double_must_be_https_and_never_live_pey(url: str) -> None:
+    with pytest.raises(ValueError, match="never the live"):
+        synth("dev", pey_base_url=url)

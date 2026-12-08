@@ -99,6 +99,21 @@ def test_dev_pey_client_refuses_the_live_api_and_unknown_phones(monkeypatch: pyt
                            num_ref="1", metadata={"chargeId": "c"})  # fmt: skip
 
 
+def test_a_pey_double_never_gets_the_shops_real_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR 011: the simulator behind a tunnel gets a fake key, never the merchant's."""
+    shop = shop_from_item(shop_item(), plain_decrypt)
+    monkeypatch.setenv("STAGE", "dev")
+    monkeypatch.setenv("PEY_BASE_URL", "https://sim.example.test")
+    client = worker.pey_client(shop)
+    assert client._http.headers["Authorization"] == "Bearer sim-key-not-real"
+    client.close()
+    monkeypatch.delenv("PEY_BASE_URL")
+    monkeypatch.setenv("STAGE", "prod")  # prod ignores doubles: the shop's own key, live API
+    client = worker.pey_client(shop)
+    assert client._http.headers["Authorization"] != "Bearer sim-key-not-real"
+    client.close()
+
+
 def test_dev_opted_into_live_pey_keeps_the_money_guards(monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR 010: with `-c peyLive=true` a dev client targets live Pey; 0.01 MXN and the phone guard hold."""
     shop = shop_from_item(shop_item(), plain_decrypt)
