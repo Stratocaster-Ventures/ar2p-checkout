@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import secrets
@@ -35,7 +36,7 @@ def fake_key() -> str:
 
 
 def fake_whsec() -> str:
-    return "whsec_" + secrets.token_urlsafe(24)
+    return "whsec_" + base64.b64encode(secrets.token_bytes(24)).decode()
 
 
 def post(token: str, body: Any, *, raw: str | None = None) -> dict[str, Any]:
@@ -122,6 +123,9 @@ def test_page_shows_webhook_url_last4_and_saved_secret_only(installed: dict[str,
         {"apiKey": 12345678},
         {"webhookSecret": "not-a-whsec-value"},
         {"webhookSecret": "whsec_"},
+        {"webhookSecret": "whsec_" + "A" * 69},  # one stray character: can't be base64 (dev, Dec 7)
+        {"webhookSecret": "whsec_" + "-_" * 16},  # url-safe alphabet would verify nothing
+        {"webhookSecret": "whsec_QUJD"},  # base64, but 3 bytes is no key
         {
             "apiKey": "test-key-not-real-ok",
             "webhookSecret": "secret-without-prefix",

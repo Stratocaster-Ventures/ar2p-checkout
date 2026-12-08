@@ -157,7 +157,7 @@ planned.
 | Secret status: none / saved | Aún no has guardado el secreto. / Secreto guardado |
 | Error: empty | Pega tu llave de API de pey o el secreto del webhook. |
 | Error: bad key | La llave de API no es válida. Cópiala completa desde portal.pey.mx, sin espacios. |
-| Error: bad secret | El secreto del webhook debe empezar con whsec_. Cópialo completo desde portal.pey.mx. |
+| Error: bad secret (no `whsec_` prefix, or not base64) | El secreto del webhook no es válido. Cópialo completo desde portal.pey.mx (empieza con whsec_). |
 | Error: Pey refused the key (prod) | pey rechazó la llave. Revisa que esté activa y cópiala de nuevo. |
 | Error: Pey unreachable (prod) | No pudimos verificar la llave con pey. Intenta de nuevo en unos minutos. |
 | Error: shop not active | Abre la app de nuevo desde tu admin de Shopify. |
