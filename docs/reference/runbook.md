@@ -119,13 +119,15 @@ pushed) isn't in it.
 
 ```sh
 aws dynamodb scan --table-name "$CHARGES" \
-  --filter-expression '#s = :na' --expression-attribute-names '{"#s":"state","#e":"error"}' \
-  --expression-attribute-values '{":na":{"S":"NEEDS_ATTENTION"}}' \
+  --filter-expression '#s = :na OR (#s = :ex AND #e = :su)' \
+  --expression-attribute-names '{"#s":"state","#e":"error"}' \
+  --expression-attribute-values '{":na":{"S":"NEEDS_ATTENTION"},":ex":{"S":"EXPIRED"},":su":{"S":"shop_uninstalled"}}' \
   --projection-expression 'chargeId, shop, orderId, amountCentavos, numRef, peyTransactionId, #s, #e, createdAt, paidAt' \
   --output table
 ```
 
-The projection leaves out `phoneEnc` and anything else that isn't listed. The order's head item is `chargeId = order#{shop}#{orderId}`.
+The filter also catches `EXPIRED` + `shop_uninstalled`, which fires the same alarm (`payment.expiry_check`). The
+projection leaves out `phoneEnc` and anything else that isn't listed. The order's head item is `chargeId = order#{shop}#{orderId}`.
 
 ### 2.2 Resolve it
 
@@ -179,7 +181,9 @@ not created by CDK). Read by ShopifyWebhooks, ExtApi, AppHome, Worker and UcpApi
 1. Rotate it in the Shopify Dev Dashboard.
 2. Store the new value without putting it on a command line or in shell history: the Secrets Manager console, or
    `aws secretsmanager put-secret-value --secret-id "/$STAGE/ar2p-checkout/shopify-client-secret" --secret-string file://<path>`
-   from a file you then delete.
+   from a file you then delete. The file must have **no trailing newline** (`file://` stores the bytes exactly and
+   nothing strips the value, so a newline breaks every HMAC check and token refresh): write it with `printf %s`, and
+   check that `tail -c1 <path> | xxd` doesn't show `0a`.
 3. Force new containers on all five functions, for example:
 
    ```sh
@@ -207,7 +211,8 @@ The CMK `alias/ar2p-checkout-{stage}-secrets` that encrypts per-shop secrets has
 
 ```sh
 aws dynamodb update-item --table-name "$SHOPS" --key '{"shop":{"S":"<shop>.myshopify.com"}}' \
-  --update-expression 'SET agentSalesEnabled = :f' --expression-attribute-values '{":f":{"BOOL":false}}'
+  --update-expression 'SET agentSalesEnabled = :f' --expression-attribute-values '{":f":{"BOOL":false}}' \
+  --condition-expression 'attribute_exists(shop)'   # a typo must fail, not create a stray "active" shop row
 ```
 
 ### 4.2 All shops
@@ -225,7 +230,8 @@ Q-KILL-SWITCH). Fallbacks, all AWS-level, none designed or tested as a switch, a
    Re-enable with `--enabled`. Paid charges settle on the next run.
 2. **Stop the agent path:** `aws lambda put-function-concurrency --function-name "$(res UcpApi AWS::Lambda::Function)"
    --reserved-concurrent-executions 0`. Agents get errors; nothing is pushed. Undo with
-   `delete-function-concurrency`. A redeploy keeps the setting only until CDK next touches it; it isn't in the stack.
+   `delete-function-concurrency`. The setting isn't in the stack, so **every redeploy keeps it**: the agent path stays
+   off until someone runs `delete-function-concurrency`.
 3. **Last resort:** ask each merchant to deactivate the payment method or uninstall (§4.1).
 
 Don't remove `peyApiKey` from rows to stop pushes: those orders become `FAILED` (`pey_not_configured`) with no way
