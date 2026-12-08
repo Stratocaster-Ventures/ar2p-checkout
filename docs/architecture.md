@@ -290,6 +290,7 @@ All four tables exist in CDK as of PR #4 (`Events` since PR #1). Prod: PITR on a
   | Charges stuck in `PAID` (not `SETTLED`) > 2 min | the sweeper settles them (PR #7), but **no alarm yet** (Q-STUCK-PAID-ALARM) |
 
 - **`ChargeNeedsAttention` contract** (the worker must emit exactly this): Powertools metric, unit Count, value 1
-  per transition into `NEEDS_ATTENTION`, namespace `AR2PCheckout/{stage}`, `POWERTOOLS_SERVICE_NAME=worker` (gives
-  the `service=worker` dimension). It counts transitions, not a live stock of stuck charges.
+  per transition into `NEEDS_ATTENTION`, namespace `AR2PCheckout/{stage}`, dimension `service=worker`, pinned in
+  code (`Metrics(service="worker")`) because the UCP Lambda also sends pushes through `worker.deps()` and flushes
+  with `@worker.metrics.log_metrics`. It counts transitions, not a live stock of stuck charges.
 - Metrics `SecondsToPaid` = `paidAt − requestedAt` and `SecondsToSettled`; `paid_via` (webhook / poll).

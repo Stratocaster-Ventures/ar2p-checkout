@@ -256,6 +256,7 @@ def route(
         return _error(503, "upstream_unavailable", "La tienda no responde; intenta de nuevo en un minuto.")
 
 
+@worker.metrics.log_metrics  # flushes ChargeNeedsAttention when complete's push outcome is unknown
 @logger.inject_lambda_context(clear_state=True)
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     environment = "production" if os.environ.get("STAGE") == "prod" else "sandbox"

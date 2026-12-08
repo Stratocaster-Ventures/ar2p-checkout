@@ -25,6 +25,8 @@ from ar2p_checkout_infra.app_home import AppHome
 from ar2p_checkout_infra.lambda_code import app_code
 from ar2p_checkout_infra.ucp_api import add_ucp_api
 
+# Deploy config a prod stack can't run without (public values only; secrets live in Secrets Manager).
+PROD_CONTEXT = ("shopifyClientId", "ucp_platform_profile", "ucp_platform_issuer", "ucp_platform_jwks")
 SIM_PHONE = "0000000001"  # the Pey simulator's "pays after N s" placeholder, the only phone a double charges
 
 
@@ -67,6 +69,10 @@ class CheckoutAppStack(cdk.Stack):
         cdk.Tags.of(self).add("project", "ar2p-checkout")
         cdk.Tags.of(self).add("stage", stage)
         prod = stage == "prod"
+        if prod:  # a prod stack without these answers 500 (app home) or refuses every agent (UCP): fail synth
+            missing = [k for k in PROD_CONTEXT if not str(self.node.try_get_context(k) or "").strip()]
+            if missing:
+                raise ValueError(f"prod needs -c {'=… -c '.join(missing)}=… (docs/reference/shopify.md §2)")
 
         def table(
             construct_id: str,
@@ -298,8 +304,8 @@ class CheckoutAppStack(cdk.Stack):
             code=app_code(),
             memory_size=256,
             timeout=cdk.Duration.seconds(5),  # Shopify gives the whole request 5 s
-            # Caps a webhook flood. Prod only: a fresh account's 10-execution quota can't reserve any.
-            reserved_concurrent_executions=10 if prod else None,
+            # No reserved concurrency: the account's whole quota is 10 and AWS refuses a reservation that
+            # leaves fewer than 10 unreserved, so prod's deploy failed. Restore after a quota raise (C5).
             environment={
                 "EVENTS_TABLE_NAME": events.table_name,
                 "JOBS_QUEUE_URL": jobs.queue_url,
@@ -432,7 +438,7 @@ class CheckoutAppStack(cdk.Stack):
             code=app_code(),
             memory_size=256,
             timeout=cdk.Duration.seconds(10),
-            reserved_concurrent_executions=10 if prod else None,
+            # See ShopifyWebhooks: no reserved concurrency until the account quota is raised.
             environment={
                 "SHOPS_TABLE": self.shops.table_name,
                 "EVENTS_TABLE_NAME": events.table_name,
