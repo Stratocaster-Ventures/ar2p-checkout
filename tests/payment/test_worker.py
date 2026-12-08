@@ -15,6 +15,7 @@ import respx
 from ar2p.pey import PeyGuardError, PeyOutcomeUnknown
 from ar2p_checkout import shop_tokens, worker
 from ar2p_checkout.charges import State
+from ar2p_checkout.shopify_webhooks import _gdpr_identifiers
 from ar2p_checkout.shops import shop_from_item
 from tests.payment.conftest import METHOD, SHOP, World, plain_decrypt, shop_item
 
@@ -356,7 +357,7 @@ def test_compliance_jobs_reach_gdpr_and_a_data_request_is_alarmed(
         {"type": "SHOPIFY_WEBHOOK", "topic": "customers/redact", "shop": SHOP,
          "payload": json.dumps({"shop_domain": SHOP, "orders_to_redact": [1001]})},
         {"type": "SHOPIFY_WEBHOOK", "topic": "customers/data_request", "shop": SHOP,
-         "payload": json.dumps(request)},
+         "payload": _gdpr_identifiers(json.dumps(request))},  # what the intake queues
     ]  # fmt: skip
     capsys.readouterr()
     out = worker.handler({"Records": [_record(j, str(i)) for i, j in enumerate(jobs)]}, CTX)

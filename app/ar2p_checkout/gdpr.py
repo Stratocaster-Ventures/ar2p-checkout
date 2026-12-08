@@ -3,8 +3,9 @@ customers/redact, customers/data_request.
 
 Payload fields per shopify.dev "Privacy law compliance" (searched for 2026-10 on Dec 8, 2026):
 `shop_domain`, `customer.{id,email,phone}`, `orders_to_redact`, `orders_requested` (integer order ids),
-`data_request.id`. The intake already dropped email and phone (`shopify_webhooks._gdpr_identifiers`);
-nothing here logs PII, ids only.
+`data_request.id`. The intake (`shopify_webhooks._gdpr_identifiers`) drops email and phone and queues only
+`shop_id`, `shop_domain`, `customer_id`, `orders_to_redact`, `orders_requested`, `data_request_id`.
+Nothing here logs PII, ids only.
 
 `handle` returns True when a human must act (data request, unreadable payload, redact of a reinstalled
 shop); the worker counts that as `GdprNeedsHuman`, which is alarmed. AWS errors propagate, so the job is
@@ -177,11 +178,10 @@ def handle(t: Tables, msg: dict[str, Any]) -> bool:
                         "orderIds": orders, "rows": changed, **ctx})  # fmt: skip
             return False
         orders = _order_ids(data, "orders_requested")
-        request = data.get("data_request")
         logger.error(
             "Customer data request: compile it by hand (runbook §8)",
             extra={"event": "gdpr.data_request", "orderIds": orders,
-                   "dataRequestId": request.get("id") if isinstance(request, dict) else None, **ctx},
+                   "dataRequestId": data.get("data_request_id"), **ctx},
         )  # fmt: skip
         return True
     except Unreadable as e:

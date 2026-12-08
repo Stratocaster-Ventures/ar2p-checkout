@@ -18,7 +18,8 @@ asks for the action within 30 days.
 
 - **Intake (PR #1):** HMAC verified (401 on failure, as Shopify's compliance review expects), deduped, queued, 200.
   The queued `payload` keeps only the ids the worker needs, never the customer's email or phone: `shop_id`,
-  `shop_domain`, `customer.id`, `orders_to_redact`, `orders_requested`, `data_request.id`.
+  `shop_domain`, `customer_id` (from `customer.id`), `orders_to_redact`, `orders_requested`, `data_request_id` (from
+  `data_request.id`).
 - **Worker (`gdpr.handle`).** The shop is the body's `shop_domain` (signed); it must equal the
   `X-Shopify-Shop-Domain` header (not signed), or nothing happens.
   - `shop/redact`: deletes the `Shops` row, every `Charges` item of the shop (charges and `order#{shop}#…` heads,

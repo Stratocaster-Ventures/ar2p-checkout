@@ -14,6 +14,7 @@ from moto import mock_aws
 
 from ar2p_checkout import gdpr
 from ar2p_checkout.charges import Charge, ChargeRepository
+from ar2p_checkout.shopify_webhooks import _gdpr_identifiers
 from tests.charges.conftest import FAKE_CREDS, create_tables
 
 SHOP = "demo.myshopify.com"
@@ -73,7 +74,8 @@ def tables(monkeypatch: pytest.MonkeyPatch) -> Iterator[gdpr.Tables]:
 
 
 def _msg(topic: str, payload: Any, shop: str = SHOP) -> dict[str, Any]:
-    body = payload if payload is None or isinstance(payload, str) else json.dumps(payload)
+    # Dicts go through the real intake, so the worker sees exactly what gets queued (not Shopify's raw shape).
+    body = payload if payload is None or isinstance(payload, str) else _gdpr_identifiers(json.dumps(payload))
     return {"type": "SHOPIFY_WEBHOOK", "topic": topic, "shop": shop, "webhookId": "wh-1", "payload": body}
 
 
