@@ -449,6 +449,8 @@ def test_a_pey_double_on_dev_gets_only_the_simulator_phone(prod: Template) -> No
     for handler in ("ar2p_checkout.worker.handler", "ar2p_checkout.ucp.api.handler"):
         assert envs[handler]["PEY_BASE_URL"] == "https://sim.example.test"
         assert envs[handler]["CODI_TEST_PHONE"] == "0000000001" and "PEY_LIVE" not in envs[handler]
+        assert envs[handler]["PEY_MAX_LIVE_AMOUNT"] == "1000000"  # no money moves on a double
+    assert _envs(synth("dev"))["ar2p_checkout.worker.handler"]["PEY_MAX_LIVE_AMOUNT"] == "0.01"
     for env in _envs(prod).values():
         assert "PEY_BASE_URL" not in env
 
