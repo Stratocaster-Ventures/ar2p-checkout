@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Deploy AR2PCheckoutApp-<stage> from fresh, detached worktrees of origin/main of BOTH repos (this one and ar2p,
+# which the Lambda bundle installs from vendor/ar2p), never from working trees (readiness S8).
+#
+# Usage: AR2P=/path/to/ar2p scripts/deploy_clean.sh <stage> [-c key=value ...]
+#   AR2P defaults to the sibling ../ar2p. AWS credentials in the environment (AWS_PROFILE=ar2p AWS_REGION=us-east-2).
+#   Prod needs Jose's go and the PROD_CONTEXT values (app_stack.py). The stack is tagged commit=<sha> and
+#   ar2pCommit=<sha>; the script prints both for the deploy note.
+set -euo pipefail
+stage=${1:?usage: scripts/deploy_clean.sh <stage> [-c key=value ...]}
+shift
+for arg in "$@"; do  # the script owns these: the stage picks the stack, the SHAs must be what ships
+  case "$arg" in stage=* | gitSha=* | ar2pSha=*) echo "don't pass $arg; the script sets it" >&2; exit 2 ;; esac
+done
+root=$(git rev-parse --show-toplevel)
+ar2p=$(cd "${AR2P:-$root/../ar2p}" && git rev-parse --show-toplevel)
+for repo in "$root" "$ar2p"; do git -C "$repo" fetch --quiet origin main; done
+sha=$(git -C "$root" rev-parse origin/main)
+ar2p_sha=$(git -C "$ar2p" rev-parse origin/main)
+tmp=$(mktemp -d)
+cleanup() {  # only what this script made; set before the adds so a failed second add still cleans the first
+  git -C "$root" worktree remove --force "$tmp/checkout" 2>/dev/null || true
+  git -C "$ar2p" worktree remove --force "$tmp/ar2p" 2>/dev/null || true
+  rm -rf "$tmp"
+  git -C "$root" worktree prune
+  git -C "$ar2p" worktree prune
+}
+trap cleanup EXIT
+git -C "$root" worktree add --quiet --detach "$tmp/checkout" "$sha"
+git -C "$ar2p" worktree add --quiet --detach "$tmp/ar2p" "$ar2p_sha"
+
+cd "$tmp/checkout"
+make ar2p-link AR2P="$tmp/ar2p"
+make check  # the CI gate (here with the ar2p tests too), on exactly the code that ships
+cd infra
+npx --yes aws-cdk@2 deploy "AR2PCheckoutApp-$stage" -c stage="$stage" -c gitSha="$sha" -c ar2pSha="$ar2p_sha" "$@" \
+  --require-approval broadening
+echo "deployed AR2PCheckoutApp-$stage from ar2p-checkout@$sha with ar2p@$ar2p_sha"
