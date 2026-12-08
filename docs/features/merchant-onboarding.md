@@ -46,7 +46,8 @@ ship as one *Conecta pey* section on the app home (in PR):
   401. A request without the bearer header (an `id_token` in the query) or not a `POST` → 405, nothing written.
   The bearer token is the CSRF defense. No token exchange on this route.
 - **Validation** (after trimming): key = 8–512 printable ASCII characters, no whitespace (Pey documents no key
-  format, so no prefix check; Q-PEY-KEY-FORMAT); secret = `whsec_` + 1–500 printable ASCII characters. Anything
+  format, so no prefix check; Q-PEY-KEY-FORMAT); secret = `whsec_` + standard base64 (padding optional, as the
+  Standard Webhooks verifier accepts) that decodes to ≥ 16 bytes, ≤ 500 characters. Anything
   invalid → 400 with a Spanish message, nothing saved (one bad field fails the whole save).
 - **Live key check** only where the worker's own client may reach live Pey (`pey_setup.pey_live()`: `STAGE=prod`,
   or a non-prod stage deployed with `-c peyLive=true`, [ADR 010](../adr/010-live-pey-outside-prod-by-opt-in.md)):
@@ -157,7 +158,7 @@ planned.
 | Secret status: none / saved | Aún no has guardado el secreto. / Secreto guardado |
 | Error: empty | Pega tu llave de API de pey o el secreto del webhook. |
 | Error: bad key | La llave de API no es válida. Cópiala completa desde portal.pey.mx, sin espacios. |
-| Error: bad secret | El secreto del webhook debe empezar con whsec_. Cópialo completo desde portal.pey.mx. |
+| Error: bad secret (no `whsec_` prefix, or not base64) | El secreto del webhook no es válido. Cópialo completo desde portal.pey.mx (empieza con whsec_). |
 | Error: Pey refused the key (prod) | pey rechazó la llave. Revisa que esté activa y cópiala de nuevo. |
 | Error: Pey unreachable (prod) | No pudimos verificar la llave con pey. Intenta de nuevo en unos minutos. |
 | Error: shop not active | Abre la app de nuevo desde tu admin de Shopify. |

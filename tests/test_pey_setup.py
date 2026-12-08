@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import secrets
@@ -35,7 +36,7 @@ def fake_key() -> str:
 
 
 def fake_whsec() -> str:
-    return "whsec_" + secrets.token_urlsafe(24)
+    return "whsec_" + base64.b64encode(secrets.token_bytes(24)).decode()
 
 
 def post(token: str, body: Any, *, raw: str | None = None) -> dict[str, Any]:
@@ -122,6 +123,9 @@ def test_page_shows_webhook_url_last4_and_saved_secret_only(installed: dict[str,
         {"apiKey": 12345678},
         {"webhookSecret": "not-a-whsec-value"},
         {"webhookSecret": "whsec_"},
+        {"webhookSecret": "whsec_" + "A" * 69},  # one stray character: can't be base64 (dev, Dec 7)
+        {"webhookSecret": "whsec_" + "-_" * 16},  # url-safe alphabet would verify nothing
+        {"webhookSecret": "whsec_QUJD"},  # base64, but 3 bytes is no key
         {
             "apiKey": "test-key-not-real-ok",
             "webhookSecret": "secret-without-prefix",
@@ -139,6 +143,14 @@ def test_invalid_input_is_400_in_spanish_and_saves_nothing(installed: dict[str, 
         pey_setup.MSG_BAD_WHSEC,
     )
     assert row(installed) == before
+
+
+def test_a_valid_secret_saves_with_or_without_base64_padding(installed: dict[str, Any]) -> None:
+    # The verifier (standardwebhooks) accepts unpadded secrets; so must the form (review of PR #15).
+    padded = base64.b64encode(secrets.token_bytes(32)).decode()  # 44 chars, ends with "="
+    for whsec in ("whsec_" + padded, "whsec_" + padded.rstrip("=")):
+        resp = post(id_token(installed["secret"]), {"webhookSecret": whsec})
+        assert resp["statusCode"] == 200, (len(whsec), resp["body"])
 
 
 def test_unparseable_body_is_400(installed: dict[str, Any]) -> None:

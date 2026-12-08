@@ -8,6 +8,8 @@ or sent back: the page shows the key's last 4 characters and "Secreto guardado".
 
 from __future__ import annotations
 
+import base64
+import binascii
 import os
 import re
 from datetime import UTC, datetime
@@ -30,7 +32,9 @@ _WHSEC = re.compile(r"^whsec_[\x21-\x7e]{1,500}$")
 # Spanish copy: docs/features/merchant-onboarding.md, "Copy".
 MSG_EMPTY = "Pega tu llave de API de pey o el secreto del webhook."
 MSG_BAD_KEY = "La llave de API no es válida. Cópiala completa desde portal.pey.mx, sin espacios."
-MSG_BAD_WHSEC = "El secreto del webhook debe empezar con whsec_. Cópialo completo desde portal.pey.mx."
+MSG_BAD_WHSEC = (
+    "El secreto del webhook no es válido. Cópialo completo desde portal.pey.mx (empieza con whsec_)."
+)
 MSG_KEY_REJECTED = "pey rechazó la llave. Revisa que esté activa y cópiala de nuevo."
 MSG_PEY_DOWN = "No pudimos verificar la llave con pey. Intenta de nuevo en unos minutos."
 MSG_NOT_ACTIVE = "Abre la app de nuevo desde tu admin de Shopify."
@@ -59,6 +63,16 @@ def statuses(item: dict[str, Any] | None) -> tuple[str, str]:
     return key, (SECRET_SAVED if "peyWebhookSecret" in item else SECRET_NONE)
 
 
+def _decodes(secret: str) -> bool:
+    """Standard Webhooks secrets are `whsec_` + base64. A paste with one stray character still matches the
+    prefix but can never verify a webhook (dev, Dec 7), so refuse it here instead of failing every webhook."""
+    body = secret.removeprefix("whsec_")
+    try:  # padding optional, as in the standardwebhooks verifier
+        return len(base64.b64decode(body + "=" * (-len(body) % 4), validate=True)) >= 16
+    except binascii.Error:
+        return False
+
+
 def parse(body: dict[str, Any]) -> tuple[str | None, str | None]:
     """(api key, webhook secret), trimmed; None = not sent. Raises Problem(400) on anything invalid."""
     raw_key, raw_secret = body.get("apiKey", ""), body.get("webhookSecret", "")
@@ -69,7 +83,7 @@ def parse(body: dict[str, Any]) -> tuple[str | None, str | None]:
         raise Problem(400, "empty", MSG_EMPTY)
     if key is not None and not _KEY.match(key):
         raise Problem(400, "bad_key", MSG_BAD_KEY)
-    if secret is not None and not _WHSEC.match(secret):
+    if secret is not None and not (_WHSEC.match(secret) and _decodes(secret)):
         raise Problem(400, "bad_webhook_secret", MSG_BAD_WHSEC)
     return key, secret
 
