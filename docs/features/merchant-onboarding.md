@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Install by token exchange, app home skeleton, token refresh and `app/uninstalled`: shipped (PR #6, 2026-12-01). *Conecta pey* (wizard steps 1–2: Pey key + webhook secret): in PR (feat/pey-key-setup). *Prueba de $0.01* (step 5: `GET`/`POST /app/api/self-test`, prod gate on real amounts): in PR #22. Wizard steps 3, 4, 6, progress bar, Cobros, Requieren atención and Ajustes pages: planned. |
+| **Status** | Install by token exchange, app home skeleton, token refresh and `app/uninstalled`: shipped (PR #6, 2026-12-01). *Conecta pey* (wizard steps 1–2: Pey key + webhook secret): shipped (PR #12, 2026-12-02). *Prueba de $0.01* (step 5: `GET`/`POST /app/api/self-test`, prod gate on real amounts): shipped (PR #22, 2026-12-08). Wizard steps 3, 4, 6, progress bar, Cobros, Requieren atención and Ajustes pages: planned. |
 | **Code** | `app/ar2p_checkout/app_home.py` (`GET /app*`, `POST /app/api/pey`, `GET /auth/patch-id-token`), `app/ar2p_checkout/pey_setup.py` (validate, live key check, encrypted save), `app/ar2p_checkout/self_test.py` (step 5; gate in `payment.self_test_blocks`), `app/ar2p_checkout/shop_tokens.py` (install, refresh, uninstall writes), `app/ar2p_checkout/shopify_webhooks.py` (`app/uninstalled`); spike [S02](../spikes/S02-install-token-exchange.md); other pages planned |
 | **Related** | [reference/shopify.md §1, §3, §8, §9](../reference/shopify.md); [ADR 002](../adr/002-each-merchant-uses-its-own-pey-key.md); US-01 to US-06, US-30; Q-SHOP-MANUAL, Q-PCD, Q-ALLOWLIST, Q-SHOP-MULTIAPP-HMAC, Q-UNINSTALL-SKEW, Q-CLIENT-ID-CONFIG, Q-EXCHANGE-429, Q-REFRESH-ROTATION, Q-PEY-KEY-FORMAT, Q-PEY-NOT-CONFIGURED-RESEND; [ADR 010](../adr/010-live-pey-outside-prod-by-opt-in.md) |
 
@@ -31,7 +31,7 @@ shop is `ACTIVE`. A refusal no retry fixes (`invalid_grant`, `refresh_token_expi
 `ShopNotActiveError`: the merchant must open the app again.
 
 **Configuración inicial** (onboarding wizard with a progress bar; `Shops.onboardingStep`, planned). Steps 1–2
-ship as one *Conecta pey* section on the app home (in PR):
+ship as one *Conecta pey* section on the app home (PR #12):
 
 1. *Llave de API de pey*: a password field. Pey allows **one webhook URL per API key** (checked Dec 2), so the copy
    asks for a key made only for this store, separate from any other integration.
@@ -70,7 +70,7 @@ normally; the `FAILED` charge stays `FAILED` and the merchant charges that order
 3. *Método de pago manual*: instructions with the exact name and a "Ya lo creé" checkbox. The first real order
    confirms it.
 4. *Bloque en la página de agradecimiento*: link to the checkout editor.
-5. *Prueba de $0.01* (in PR, see the section below): the merchant enters **their own** phone; we send $0.01 with
+5. *Prueba de $0.01* (PR #22, see the section below): the merchant enters **their own** phone; we send $0.01 with
    their key, poll Pey until it's paid, and show ✓ with the seconds it took. Catches `INVALID_STATE` (CoDi not
    enabled) before go-live. In prod, real amounts are allowed only after this passes.
 6. *Ventas con agentes* (optional): a toggle, the flat shipping price, and the UCP endpoint and handler id shown
