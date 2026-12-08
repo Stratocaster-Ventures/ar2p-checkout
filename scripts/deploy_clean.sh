@@ -18,14 +18,16 @@ for repo in "$root" "$ar2p"; do git -C "$repo" fetch --quiet origin main; done
 sha=$(git -C "$root" rev-parse origin/main)
 ar2p_sha=$(git -C "$ar2p" rev-parse origin/main)
 tmp=$(mktemp -d)
-git -C "$root" worktree add --quiet --detach "$tmp/checkout" "$sha"
-git -C "$ar2p" worktree add --quiet --detach "$tmp/ar2p" "$ar2p_sha"
-cleanup() {  # only what this script made
-  git -C "$root" worktree remove --force "$tmp/checkout" || true
-  git -C "$ar2p" worktree remove --force "$tmp/ar2p" || true
+cleanup() {  # only what this script made; set before the adds so a failed second add still cleans the first
+  git -C "$root" worktree remove --force "$tmp/checkout" 2>/dev/null || true
+  git -C "$ar2p" worktree remove --force "$tmp/ar2p" 2>/dev/null || true
   rm -rf "$tmp"
+  git -C "$root" worktree prune
+  git -C "$ar2p" worktree prune
 }
 trap cleanup EXIT
+git -C "$root" worktree add --quiet --detach "$tmp/checkout" "$sha"
+git -C "$ar2p" worktree add --quiet --detach "$tmp/ar2p" "$ar2p_sha"
 
 cd "$tmp/checkout"
 make ar2p-link AR2P="$tmp/ar2p"
