@@ -293,7 +293,7 @@ All four tables exist in CDK as of PR #4 (`Events` since PR #1). Prod: PITR on a
 
 ## 9. Observability
 
-- Lambda Powertools for structured JSON logs, metrics and tracing. Correlation id: `chargeId`. Log retention 14 days.
+- Lambda Powertools for structured JSON logs, metrics and tracing. Correlation id: `chargeId`. Log retention 14 days; prod log groups survive a stack delete (`RETAIN`), dev ones go with the stack.
   Rules: `.claude/rules/logging.md`.
 - Alerts SNS topic `ar2p-checkout-{stage}-alerts` (PR #4), no subscription in code; Jose subscribes after deploy.
 - Alarms:
