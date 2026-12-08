@@ -292,7 +292,7 @@ https or points at a `pey.mx` host. Prod ignores both.
 ## 7. Metrics export (read-only)
 
 `scripts/metrics_export.py` scans the Charges table (projection: non-PII charge fields only, never `phoneEnc`) and
-prints Markdown: charges and shops, paid count and MXN, push → paid and paid → order-marked-paid seconds (p50, p90,
+prints Markdown: charges and shops, payments received (`paidAt` set, any state) and MXN kept, manual refunds, push → paid and paid → order-marked-paid seconds (p50, p90,
 mean; nearest-rank, so every value was really observed), and counts by state. Logic: `charges/metrics.py`.
 
 ```sh

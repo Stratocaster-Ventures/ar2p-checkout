@@ -36,3 +36,15 @@ def test_percentile_is_nearest_rank_and_empty_is_none() -> None:
 def test_markdown_without_charges_says_na() -> None:
     md = to_markdown(summarize([]), "dev")
     assert "| Push → paid | n/a |" in md and "| Charges | 0 (0 shops) |" in md
+
+
+def test_paid_means_money_received_and_refunds_are_not_kept() -> None:
+    attention = charge(6, State.NEEDS_ATTENTION, 40)  # paid, then e.g. the order was already closed
+    refunded = charge(7, State.REFUNDED_MANUAL, 50)
+    mismatch = charge(8, State.NEEDS_ATTENTION, 60)
+    mismatch = Charge(**{**mismatch.__dict__, "error": "amount_mismatch"})  # amount received unknown
+    s = summarize([charge(1, State.SETTLED, 10, 2), attention, refunded, mismatch, charge(3, State.EXPIRED)])
+    assert (s.paid, s.refunded) == (4, 1)
+    assert s.paid_mxn == Decimal("3.00")  # 1.50 settled + 1.50 attention; refund kept out, mismatch unknown
+    assert s.refunded_mxn == Decimal("1.50")
+    assert s.seconds_to_paid == [10, 40, 50, 60]
