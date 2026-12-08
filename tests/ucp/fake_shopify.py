@@ -107,7 +107,7 @@ class FakeShopify:
                 "title": title,
                 "description": f"{title} hecha a mano",
                 "status": vs[0].status,
-                "onlineStoreUrl": f"https://{self.shop}/products/{i}" if vs[0].online else None,
+                "publishedAt": "2026-12-01T00:00:00Z" if vs[0].online else None,
                 "variants": {
                     "nodes": [
                         {
@@ -136,7 +136,7 @@ class FakeShopify:
                     "availableForSale": var.available,
                     "product": {
                         "status": var.status,
-                        "onlineStoreUrl": f"https://{self.shop}/products/x" if var.online else None,
+                        "publishedAt": "2026-12-01T00:00:00Z" if var.online else None,
                     },
                 }
             )

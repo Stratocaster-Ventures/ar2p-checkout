@@ -44,7 +44,7 @@ def search(ctx: Ctx, body: dict[str, Any]) -> dict[str, Any]:
     )
     products = []
     for p in nodes:
-        if p.get("status") != "ACTIVE" or not p.get("onlineStoreUrl"):
+        if p.get("status") != "ACTIVE" or not p.get("publishedAt"):  # on the Online Store, password or not
             continue
         variants = []
         for v in (p.get("variants") or {}).get("nodes") or []:
