@@ -60,7 +60,10 @@ class AppHome(Construct):
                 **(extra_env or {}),
             },
             log_group=logs.LogGroup(
-                self, "Logs", retention=logs.RetentionDays.TWO_WEEKS, removal_policy=cdk.RemovalPolicy.DESTROY
+                self,
+                "Logs",
+                retention=logs.RetentionDays.TWO_WEEKS,
+                removal_policy=cdk.RemovalPolicy.RETAIN if stage == "prod" else cdk.RemovalPolicy.DESTROY,
             ),
         )
         shops.grant(self.function, "dynamodb:GetItem", "dynamodb:UpdateItem")

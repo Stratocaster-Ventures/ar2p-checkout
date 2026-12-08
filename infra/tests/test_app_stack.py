@@ -107,6 +107,10 @@ def test_pitr_and_retain_on_prod_only(dev: Template, prod: Template) -> None:
             assert table["DeletionPolicy"] == policy
             (replica,) = table["Properties"]["Replicas"]
             assert replica["PointInTimeRecoverySpecification"] == {"PointInTimeRecoveryEnabled": on}
+        log_groups = template.find_resources("AWS::Logs::LogGroup")
+        assert log_groups
+        for group in log_groups.values():
+            assert group["DeletionPolicy"] == policy
 
 
 def test_secrets_key_grants_each_role_only_its_attributes(dev: Template, prod: Template) -> None:

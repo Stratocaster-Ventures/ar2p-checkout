@@ -294,7 +294,8 @@ class CheckoutAppStack(cdk.Stack):
                 self,
                 construct_id,
                 retention=logs.RetentionDays.TWO_WEEKS,
-                removal_policy=cdk.RemovalPolicy.DESTROY,
+                # Forensic logs outlive a prod stack delete; dev cleans up after itself.
+                removal_policy=cdk.RemovalPolicy.RETAIN if prod else cdk.RemovalPolicy.DESTROY,
             )
 
         client_secret = secretsmanager.Secret.from_secret_name_v2(
