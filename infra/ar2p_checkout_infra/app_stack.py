@@ -331,6 +331,35 @@ class CheckoutAppStack(cdk.Stack):
         )
         cdk.CfnOutput(self, "ShopifyWebhooksUrl", value=f"{api.api_endpoint}/shopify/webhooks")
 
+        # Thank-you block backend (thank-you-extension.md): read-only; a session token can't trigger a push.
+        ext_fn = lambda_.Function(
+            self,
+            "ExtApi",
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            architecture=lambda_.Architecture.ARM_64,
+            handler="ar2p_checkout.ext_api.handler",
+            code=app_code(),
+            memory_size=256,
+            timeout=cdk.Duration.seconds(5),
+            environment={
+                "CHARGES_TABLE": self.charges.table_name,
+                "SHOPS_TABLE": self.shops.table_name,
+                "SHOPIFY_CLIENT_ID": self.node.try_get_context("shopifyClientId") or "",
+                "SHOPIFY_CLIENT_SECRET_NAME": client_secret.secret_name,
+                "POWERTOOLS_SERVICE_NAME": "ext-api",
+                "STAGE": stage,
+            },
+            log_group=_log_group("ExtApiLogs"),
+        )
+        self.charges.grant(ext_fn, "dynamodb:GetItem")  # the order record and its head charge, nothing else
+        client_secret.grant_read(ext_fn)  # verifies the extension session token (HS256, the app secret)
+        api.add_routes(
+            path="/ext/charges",
+            methods=[apigw.HttpMethod.GET, apigw.HttpMethod.OPTIONS],
+            integration=integrations.HttpLambdaIntegration("ExtApiIntegration", ext_fn),
+        )
+        cdk.CfnOutput(self, "ExtApiUrl", value=f"{api.api_endpoint}/ext/charges")
+
         AppHome(
             self,
             "AppHome",
