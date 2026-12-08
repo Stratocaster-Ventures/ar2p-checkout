@@ -139,27 +139,33 @@ def refresh(item: dict[str, Any]) -> dict[str, Any]:
     """Resolve a PENDING test: poll Pey (a read) if we have its transaction; expire it past the deadline."""
     if item.get("selfTestStatus") != "PENDING":
         return item
-    from ar2p.pey import PeyError, PeyGuardError
+    from ar2p.pey import PeyError, PeyGuardError, PeyRetryable
 
     now, txn_id = _now(), item.get("selfTestTxnId")
     past_deadline = now > int(item.get("selfTestDeadline", 0))
+    error = None if txn_id else "outcome_unknown"
     if txn_id:
         try:
             with _client(item) as pey:
                 txn = pey.get_transaction(str(txn_id))
         except (PeyError, PeyGuardError, shops.ShopNotFound, httpx.HTTPError) as e:
-            # Stays PENDING: the next poll retries. Even past the deadline, only Pey's answer decides.
+            retryable = isinstance(e, (PeyRetryable, httpx.TransportError))
             logger.warning("Self-test poll failed", extra={"event": "shop.self_test_poll_failed",
-                           "selfTestId": item.get("selfTestId"),
+                           "selfTestId": item.get("selfTestId"), "retryable": retryable,
                            "peyType": getattr(e, "type", type(e).__name__)})  # fmt: skip
-            return item
-        if txn.status == "PAID":
-            ok = txn.amount is not None and txn.amount == AMOUNT
-            if _finish(item, "PASSED" if ok else "FAILED", now, None if ok else "amount_mismatch"):
-                _log("passed" if ok else "failed", item, "info" if ok else "error", transactionId=txn_id)
-            return _get(item["shop"]) or item
-    if past_deadline and _finish(item, "EXPIRED", now, None if txn_id else "outcome_unknown"):
-        _log("expired", item, uncertain=not txn_id)
+            # Pey down: stay PENDING, even past the deadline (a PAID may still come back). A permanent error
+            # (key revoked or rotated, unknown id) never answers again: past the deadline it ends the test.
+            if retryable or not past_deadline:
+                return item
+            error = "poll_failed"
+        else:
+            if txn.status == "PAID":
+                ok = txn.amount is not None and txn.amount == AMOUNT
+                if _finish(item, "PASSED" if ok else "FAILED", now, None if ok else "amount_mismatch"):
+                    _log("passed" if ok else "failed", item, "info" if ok else "error", transactionId=txn_id)
+                return _get(item["shop"]) or item
+    if past_deadline and _finish(item, "EXPIRED", now, error):
+        _log("expired", item, reason=error)
     return (_get(item["shop"]) or item) if past_deadline else item
 
 
@@ -245,12 +251,19 @@ def _push(item: dict[str, Any], pey: Any, phone: str) -> None:
         _finish(item, "FAILED", now, error)
         _log("failed", item, "warning", reason=error, phone=mask_phone(phone))
         return
-    _table().update_item(
-        Key={"shop": item["shop"]},
-        UpdateExpression="SET selfTestTxnId = :txn",
-        ConditionExpression="selfTestId = :id",
-        ExpressionAttributeValues={":txn": push.transactionId, ":id": test_id},
-    )
+    try:
+        _table().update_item(
+            Key={"shop": item["shop"]},
+            UpdateExpression="SET selfTestTxnId = :txn",
+            ConditionExpression="selfTestId = :id",
+            ExpressionAttributeValues={":txn": push.transactionId, ":id": test_id},
+        )
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+        # A new key was saved mid-push (pey_setup resets the test): this push proves the old key, so drop it.
+        _log("superseded", item, "warning", transactionId=push.transactionId, phone=mask_phone(phone))
+        return
     _log("started", item, transactionId=push.transactionId, phone=mask_phone(phone))
 
 
@@ -292,6 +305,6 @@ def start(shop: str, body: dict[str, Any]) -> tuple[int, dict[str, str]]:
 def status(shop: str) -> tuple[int, dict[str, str]]:
     """(status, JSON body) for `GET /app/api/self-test`: polls Pey while a test is pending."""
     item = _get(shop)
-    if item is None:
+    if item is None or item.get("status") != "ACTIVE":
         return 409, {"code": "shop_not_active", "message": MSG_NOT_ACTIVE}
     return 200, view(refresh(item))

@@ -211,12 +211,48 @@ def test_unpaid_past_the_deadline_expires_after_one_last_poll(ready: dict[str, A
     assert poll.call_count == 1
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [httpx.Response(503, json={"error": {"type": "SERVICE_UNAVAILABLE"}}), httpx.ConnectError("down")],
+    ids=["503", "transport"],
+)
 @respx.mock
-def test_poll_failure_keeps_it_pending(ready: dict[str, Any]) -> None:
+def test_retryable_poll_failure_keeps_it_pending(ready: dict[str, Any], failure: Any) -> None:
     respx.post(f"{PEY}/codi/pn").mock(return_value=PUSH_OK)
-    respx.get(f"{PEY}/transaction/txn-1").mock(return_value=httpx.Response(404, json={}))
+    poll = respx.get(f"{PEY}/transaction/txn-1").mock(side_effect=failure)
     start(ready)
     assert status(ready)["json"]["status"] == "pending"
+    set_row(ready, "SET selfTestDeadline = :d", {":d": {"N": str(int(time.time()) - 1)}})
+    assert status(ready)["json"]["status"] == "pending"  # Pey may still answer PAID: only Pey decides
+    poll.mock(return_value=paid())
+    assert status(ready)["json"]["status"] == "passed"
+
+
+@pytest.mark.parametrize("pey_status", [401, 403, 404])
+@respx.mock
+def test_permanent_poll_error_waits_for_the_deadline_then_expires(
+    ready: dict[str, Any], pey_status: int
+) -> None:
+    """A revoked or rotated key (or an unknown id) never answers again: past the deadline, end the test."""
+    push = respx.post(f"{PEY}/codi/pn").mock(return_value=PUSH_OK)
+    respx.get(f"{PEY}/transaction/txn-1").mock(return_value=httpx.Response(pey_status, json={}))
+    start(ready)
+    assert status(ready)["json"]["status"] == "pending"
+
+    set_row(ready, "SET selfTestDeadline = :d", {":d": {"N": str(int(time.time()) - 1)}})
+    assert status(ready)["json"] == {"status": "expired", "message": self_test.MSG_EXPIRED}
+    assert row(ready)["selfTestError"] == {"S": "poll_failed"}  # type: ignore[index]
+    assert start(ready)["json"]["status"] == "pending" and push.call_count == 2  # a new test can start
+
+
+@respx.mock
+def test_status_requires_an_active_shop(ready: dict[str, Any]) -> None:
+    ready["ddb"].update_item(
+        TableName="Shops", Key={"shop": {"S": SHOP}}, UpdateExpression="SET #s = :u",
+        ExpressionAttributeNames={"#s": "status"}, ExpressionAttributeValues={":u": {"S": "UNINSTALLED"}},
+    )  # fmt: skip
+    resp = status(ready)
+    assert resp["statusCode"] == 409 and resp["json"]["message"] == self_test.MSG_NOT_ACTIVE
 
 
 @respx.mock
@@ -318,16 +354,51 @@ def test_status_before_any_test(ready: dict[str, Any]) -> None:
     assert status(ready)["json"] == {"status": "none", "message": ""}
 
 
+SELF_TEST_RESET = ("selfTestPassedAt", "selfTestStatus", "selfTestId", "selfTestTxnId", "selfTestError",
+                   "selfTestSecondsToPaid")  # fmt: skip
+
+
 @respx.mock
-def test_a_new_key_clears_the_pass(ready: dict[str, Any]) -> None:
+def test_a_new_key_resets_the_test_but_not_the_daily_count(ready: dict[str, Any]) -> None:
     respx.post(f"{PEY}/codi/pn").mock(return_value=PUSH_OK)
     respx.get(f"{PEY}/transaction/txn-1").mock(return_value=paid())
     start(ready)
     assert status(ready)["json"]["status"] == "passed"
     post_pey(id_token(ready["secret"]), {"webhookSecret": "whsec_" + "QUJD" * 6})  # secret only: pass kept
-    assert "selfTestPassedAt" in row(ready)  # type: ignore[operator]
+    assert "selfTestPassedAt" in row(ready) and status(ready)["json"]["status"] == "passed"  # type: ignore[operator]
+
     post_pey(id_token(ready["secret"]), {"apiKey": fake_key()})
-    assert "selfTestPassedAt" not in row(ready)  # type: ignore[operator]
+
+    item = row(ready)
+    assert item is not None and not set(SELF_TEST_RESET) & set(item)
+    assert item["selfTestStarts"] == {"N": "1"} and "selfTestDay" in item  # the cap still holds
+    assert status(ready)["json"] == {"status": "none", "message": ""}
+    page = call(test_app_home.document(id_token(ready["secret"])))["body"]
+    assert 'data-status="none"' in page and "✓ Prueba completada" not in page
+
+
+@respx.mock
+def test_a_test_sent_with_the_old_key_cannot_pass_after_a_key_swap(ready: dict[str, Any]) -> None:
+    respx.post(f"{PEY}/codi/pn").mock(return_value=PUSH_OK)
+    poll = respx.get(f"{PEY}/transaction/txn-1").mock(return_value=paid())
+    start(ready)  # pending, pushed with key A
+    post_pey(id_token(ready["secret"]), {"apiKey": fake_key()})  # key B
+
+    assert status(ready)["json"]["status"] == "none"
+    assert poll.call_count == 0 and "selfTestPassedAt" not in row(ready)  # type: ignore[operator]
+
+
+@respx.mock
+def test_a_key_swap_during_the_push_is_logged_not_a_500(ready: dict[str, Any]) -> None:
+    def swap_key_then_accept(request: httpx.Request) -> httpx.Response:
+        post_pey(id_token(ready["secret"]), {"apiKey": fake_key()})  # the merchant saves key B mid-push
+        return PUSH_OK
+
+    respx.post(f"{PEY}/codi/pn").mock(side_effect=swap_key_then_accept)
+    resp = start(ready)
+    assert resp["statusCode"] == 200 and resp["json"] == {"status": "none", "message": ""}
+    item = row(ready)
+    assert item is not None and "selfTestTxnId" not in item and "selfTestStatus" not in item
 
 
 @respx.mock

@@ -179,10 +179,12 @@ that did go out is a $0.01 request to their own phone, paid into their own accou
 **Passing** (`PENDING` → `PASSED`, conditional on `selfTestId` + `PENDING`, so two polls write once): sets
 `selfTestPassedAt` (epoch s) and `selfTestSecondsToPaid` (our clock: start → the poll that saw `PAID`, so up to
 3 s late; Pey's `datePaid` unit is undocumented). Re-running after a pass is allowed and never clears
-`selfTestPassedAt`. Saving a **new** Pey key removes `selfTestPassedAt`: the pass proves that key.
+`selfTestPassedAt`. Saving a **new** Pey key resets the test (all `selfTest*` but the daily count): the pass
+proves that key, and a test in flight under the old key can no longer pass.
 
 **Never stored:** the phone (not even encrypted). Logs carry `mask_phone()` only: `shop.self_test_started`,
-`shop.self_test_passed`, `shop.self_test_failed`, `shop.self_test_expired`, `shop.self_test_uncertain`.
+`shop.self_test_passed`, `shop.self_test_failed`, `shop.self_test_expired`, `shop.self_test_uncertain`,
+`shop.self_test_superseded`, `shop.self_test_poll_failed`.
 
 **The gate** (`payment.self_test_blocks`): **only when `STAGE == "prod"`**, a shop without `selfTestPassedAt`
 can't be charged more than 0.01 MXN. Shopify path: `push_charge` moves the charge `CREATED → FAILED` with error
@@ -209,7 +211,8 @@ is no gate: the client is capped at 0.01 MXN (`peyLive`, ADR 010) or talks to a 
 | AC32 | `STAGE=prod`, no `selfTestPassedAt`, an order > 0.01 MXN | `orders/create` job (any deliveries) | `FAILED (self_test_required)`, no push intent, no Pey call; with a pass, or for 0.01, it pushes |
 | AC33 | `STAGE=prod`, no pass | UCP `complete` | `store_not_configured`, draft not completed, no push |
 | AC34 | `STAGE≠prod`, no pass | an order | pushes as before (no gate) |
-| AC35 | a pass, then a new key saved | — | `selfTestPassedAt` removed (gate closed again in prod) |
+| AC35 | a pass, or a test in flight, then a new key saved | `GET`, the page, a poll that sees `PAID` | status `none`, no pass (gate closed again in prod); daily count kept; a secret-only save keeps the pass |
+| AC38 | a pending test whose poll answers 401/403/404 | `GET` before / after the deadline | `PENDING` / `EXPIRED` (`poll_failed`), then a new `POST` starts; a retryable error (503, network) stays `PENDING` even past the deadline |
 | AC36 | Pey's webhook for a `selftest_…` charge | `POST /pey/webhooks/{shopKey}` | 200, nothing queued |
 | AC37 | — | `cdk synth` | app home may `kms:Decrypt` `peyApiKey` (still never `peyWebhookSecret`); routes `GET`/`POST /app/api/self-test`; same Pey env as the worker |
 
@@ -220,12 +223,14 @@ is no gate: the client is capped at 0.01 MXN (`peyLive`, ADR 010) or talks to a 
 | Double click / two tabs | The conditional claim lets one push; the other gets the pending status |
 | Merchant never approves | `EXPIRED` after 390 s; they can send another (cap 5 per day) |
 | Pey times out on the push | `PENDING` with no transaction id until the deadline, then `EXPIRED`; never resent (ADR 005) |
-| Poll fails (Pey down) | Stays `PENDING`; the next poll retries; past the deadline the next successful poll decides |
+| Poll fails, retryable (Pey 429/5xx, network) | Stays `PENDING`, even past the deadline: the next poll retries and Pey's answer decides |
+| Poll fails, permanent (401/403/404: key revoked or rotated, unknown id) | `PENDING` until the deadline, then `EXPIRED` (`selfTestError = poll_failed`), so a new `POST` can start (it then shows the push's own error, e.g. "pey rechazó la llave…") |
+| Shop uninstalled | `GET` and `POST` → 409 "Abre la app de nuevo…"; no Pey call |
 | Paid after the deadline | If a poll sees `PAID` before marking `EXPIRED`, it passes; once `EXPIRED`, a late payment is ignored (it's $0.01 to themselves) |
 | Phone not 10 digits | 400 "Escribe tu celular de 10 dígitos." |
 | Dev without `peyLive` or a Pey double | The client's live guard refuses → 409 "La prueba no está disponible en este entorno." |
 | Dev with `peyLive` and a phone other than `CODI_TEST_PHONE` | The client's phone guard refuses → `FAILED` "Ese número no puede recibir la prueba en este entorno." |
-| New key after passing | Pass cleared; run the test again |
+| New key saved (pass or test in flight) | The test is reset: `selfTestPassedAt`, `selfTestStatus`, `selfTestId`, `selfTestTxnId`, `selfTestError`, `selfTestSecondsToPaid` removed (the page shows no result; prod blocks real amounts again). A test pushed with the old key can't pass: its id is gone, so its poll never runs and a push that returns mid-swap stores nothing (`shop.self_test_superseded`). `selfTestDay` / `selfTestStarts` stay, so the daily cap holds. A secret-only save keeps everything |
 
 ### Copy (self-test, exact strings)
 
@@ -298,11 +303,14 @@ is no gate: the client is capped at 0.01 MXN (`peyLive`, ADR 010) or talks to a 
   the row; double click and racing claims → one push; `PAID` polled twice → one `PASSED` write; `PAID` for
   another amount isn't a pass; `INVALID_STATE` / 401 / other 4xx → our Spanish copy, never Pey's; outcome unknown
   → stays pending, never resent, expires at the deadline and a new one may start; unpaid past the deadline →
-  `EXPIRED` after one last poll; a failed poll stays pending; 6th start of the day → 429, yesterday's count
+  `EXPIRED` after one last poll; a retryable poll failure (503, network) stays pending even past the deadline; a
+  permanent one (401/403/404) waits for the deadline, then `EXPIRED` and a new start works; a new key resets the
+  test (status `none` on `GET` and the page, the daily count kept), an old-key test can't pass after the swap, and
+  a swap during the push is logged, not a 500; `GET` on an uninstalled shop → 409; 6th start of the day → 429, yesterday's count
   resets; 6 bad phones → 400 and nothing written; no key / uninstalled → 409; dev without a double or opt-in →
   409 by the client's guard; a phone other than `CODI_TEST_PHONE` outside prod → refused before sending; prod
-  sends the shop's own decrypted key; 9 bad ID tokens → 401; a query `id_token` can't start or poll (405); a new
-  key clears the pass, a secret-only save keeps it; the page shows step 5 and the stored status; logs mask the
+  sends the shop's own decrypted key; 9 bad ID tokens → 401; a query `id_token` can't start or poll (405); a
+  secret-only save keeps the pass; the page shows step 5 and the stored status; logs mask the
   phone.
 - `tests/payment/test_payment.py`: prod without a pass → `FAILED (self_test_required)` once across
   redeliveries, no push intent, and a new order pushes after a pass; prod allows 0.01 without a pass; no gate on
