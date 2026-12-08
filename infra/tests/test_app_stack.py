@@ -228,7 +228,8 @@ def test_alarms_notify_alerts_topic(dev: Template, prod: Template) -> None:
         (topic,) = template.find_resources("AWS::SNS::Topic")
         template.resource_count_is("AWS::SNS::Subscription", 0)  # Jose subscribes after deploy
         alarms = template.find_resources("AWS::CloudWatch::Alarm").values()
-        assert len(alarms) == 5  # DLQ, ChargeNeedsAttention, worker errors, sweep failures, UCP API errors
+        # DLQ, ChargeNeedsAttention, sweep failures, 2 signature bursts, errors on 6 functions
+        assert len(alarms) == 11
         for alarm in alarms:
             assert alarm["Properties"]["AlarmActions"] == [{"Ref": topic}]
     dev.has_resource_properties(
@@ -493,3 +494,26 @@ def test_ext_api_is_read_only_and_routed(dev: Template) -> None:
     assert dynamo == {"dynamodb:GetItem"}, dynamo
     routes = {r["Properties"]["RouteKey"] for r in dev.find_resources("AWS::ApiGatewayV2::Route").values()}
     assert {"GET /ext/charges", "OPTIONS /ext/charges"} <= routes
+
+
+def test_webhooks_and_draft_creation_have_their_own_throttle(dev: Template) -> None:
+    stage = next(iter(dev.find_resources("AWS::ApiGatewayV2::Stage").values()))
+    settings = stage["Properties"]["RouteSettings"]
+    routes = dev.find_resources("AWS::ApiGatewayV2::Route")
+    route_keys = {r["Properties"]["RouteKey"] for r in routes.values()}
+    assert routes and set(settings) <= route_keys  # every key names a real route, or the stage update fails
+    assert settings["POST /s/{shopKey}/ucp/v1/checkout-sessions"]["ThrottlingRateLimit"] <= 5
+    for hook in ("POST /shopify/webhooks", "POST /pey/webhooks/{shopKey}"):
+        assert settings[hook]["ThrottlingRateLimit"] >= 50
+    assert set(routes) <= set(stage.get("DependsOn", []))
+
+
+def test_every_http_lambda_has_an_error_alarm(dev: Template) -> None:
+    alarms = dev.find_resources("AWS::CloudWatch::Alarm")
+    names = " ".join(alarms)
+    for fn in ("ShopifyWebhooks", "PeyWebhooks", "ExtApi", "AppHome", "UcpApi", "Worker"):
+        assert f"{fn}Errors" in names, fn
+    filters = dev.find_resources("AWS::Logs::MetricFilter").values()
+    patterns = {f["Properties"]["FilterPattern"] for f in filters}
+    assert patterns == {'{ $.event = "webhook.signature_invalid" }'}
+    assert "ShopifyWebhooksSignatureInvalid" in names and "PeyWebhooksSignatureInvalid" in names
