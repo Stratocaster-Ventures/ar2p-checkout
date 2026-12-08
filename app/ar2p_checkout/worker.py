@@ -37,7 +37,7 @@ _AWS_CONFIG = Config(connect_timeout=2, read_timeout=5, retries={"max_attempts":
 
 def pey_client(shop: Shop) -> PeyClient:
     """The shop's own key (ADR 002). Live in prod, or outside prod only by explicit opt-in (`PEY_LIVE=1`,
-    ADR 010); outside prod the client's money guards hold either way (0.01 MXN, only `CODI_TEST_PHONE`)."""
+    ADR 010, 0.01 MXN). A Pey double (ADR 011) gets a fake key. Outside prod, only `CODI_TEST_PHONE` pays."""
     stage = os.environ["STAGE"]
     test_phone = os.environ.get("CODI_TEST_PHONE")
     double = stage != "prod" and "PEY_BASE_URL" in os.environ

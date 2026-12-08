@@ -390,8 +390,8 @@ class CheckoutAppStack(cdk.Stack):
             "POWERTOOLS_SERVICE_NAME": "worker",  # the `service` dimension of ChargeNeedsAttention
             "POWERTOOLS_METRICS_NAMESPACE": f"AR2PCheckout/{stage}",
         }
-        # Non-prod talks to whatever Pey double `-c pey_base_url=…` names; without it the client refuses
-        # the live API (fail closed). The live cap stays 0.01 MXN outside prod (CLAUDE.md §0.2).
+        # Outside prod: live Pey only by opt-in (ADR 010, cap 0.01 MXN, CLAUDE.md §0.2); a Pey double only
+        # via `-c pey_base_url=…` (ADR 011: fake key, simulator phone, Pey's own limit); else fail closed.
         if not prod:
             worker_env["PEY_MAX_LIVE_AMOUNT"] = "0.01"
         worker_env |= pey_live_env(self.node, stage)  # opt-in live Pey outside prod (ADR 010)

@@ -114,6 +114,26 @@ def test_a_pey_double_never_gets_the_shops_real_key(monkeypatch: pytest.MonkeyPa
     client.close()
 
 
+def test_a_pey_double_client_takes_demo_amounts_but_only_the_simulator_phone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR 011: with a double, a $1 cart goes through; any phone but the placeholder is still refused."""
+    shop = shop_from_item(shop_item(), plain_decrypt)
+    monkeypatch.setenv("STAGE", "dev")
+    monkeypatch.setenv("PEY_BASE_URL", "https://pey.test")
+    monkeypatch.setenv("CODI_TEST_PHONE", "0000000001")
+    monkeypatch.setenv("PEY_MAX_LIVE_AMOUNT", "1000000")
+    client = worker.pey_client(shop)
+    with respx.mock(base_url="https://pey.test", assert_all_called=True) as pey:
+        pey.post("/codi/pn").respond(200, json={"transactionId": "t1", "codiId": "c1"})
+        client.create_push(amount=Decimal("1.00"), phone="0000000001", concept="x", num_ref="1",
+                           metadata={"chargeId": "c"})  # fmt: skip
+        with pytest.raises(PeyGuardError):
+            client.create_push(amount=Decimal("1.00"), phone="0000000002", concept="x", num_ref="1",
+                               metadata={"chargeId": "c"})  # fmt: skip
+    client.close()
+
+
 def test_dev_opted_into_live_pey_keeps_the_money_guards(monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR 010: with `-c peyLive=true` a dev client targets live Pey; 0.01 MXN and the phone guard hold."""
     shop = shop_from_item(shop_item(), plain_decrypt)
