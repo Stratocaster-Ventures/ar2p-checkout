@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Install by token exchange, app home skeleton, token refresh and `app/uninstalled`: shipped (PR #6, 2026-12-01). *Conecta pey* (wizard steps 1–2: Pey key + webhook secret): in PR (feat/pey-key-setup). *Prueba de $0.01* (step 5: `GET`/`POST /app/api/self-test`, prod gate on real amounts): in PR (feat/self-test). Wizard steps 3, 4, 6, progress bar, Cobros, Requieren atención and Ajustes pages: planned. |
+| **Status** | Install by token exchange, app home skeleton, token refresh and `app/uninstalled`: shipped (PR #6, 2026-12-01). *Conecta pey* (wizard steps 1–2: Pey key + webhook secret): in PR (feat/pey-key-setup). *Prueba de $0.01* (step 5: `GET`/`POST /app/api/self-test`, prod gate on real amounts): in PR #22. Wizard steps 3, 4, 6, progress bar, Cobros, Requieren atención and Ajustes pages: planned. |
 | **Code** | `app/ar2p_checkout/app_home.py` (`GET /app*`, `POST /app/api/pey`, `GET /auth/patch-id-token`), `app/ar2p_checkout/pey_setup.py` (validate, live key check, encrypted save), `app/ar2p_checkout/self_test.py` (step 5; gate in `payment.self_test_blocks`), `app/ar2p_checkout/shop_tokens.py` (install, refresh, uninstall writes), `app/ar2p_checkout/shopify_webhooks.py` (`app/uninstalled`); spike [S02](../spikes/S02-install-token-exchange.md); other pages planned |
 | **Related** | [reference/shopify.md §1, §3, §8, §9](../reference/shopify.md); [ADR 002](../adr/002-each-merchant-uses-its-own-pey-key.md); US-01 to US-06, US-30; Q-SHOP-MANUAL, Q-PCD, Q-ALLOWLIST, Q-SHOP-MULTIAPP-HMAC, Q-UNINSTALL-SKEW, Q-CLIENT-ID-CONFIG, Q-EXCHANGE-429, Q-REFRESH-ROTATION, Q-PEY-KEY-FORMAT, Q-PEY-NOT-CONFIGURED-RESEND; [ADR 010](../adr/010-live-pey-outside-prod-by-opt-in.md) |
 
