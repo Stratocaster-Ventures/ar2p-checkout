@@ -166,3 +166,14 @@ def test_odd_amount_is_queued_as_none_so_the_worker_flags_it(env: dict[str, Any]
     body = json.dumps(json.loads(_payload()) | {"amount": 0}).encode()
     assert _call(_event(env["secret"], body, msg_id="msg_2")) == 200
     assert _messages(env["queue_url"])[0]["amountCentavos"] is None
+
+
+def test_self_test_payment_is_acked_and_not_queued(env: dict[str, Any]) -> None:
+    """The $0.01 self-test matches no charge: queueing it would only retry into the DLQ."""
+    meta = {
+        "trackingKey": "T1",
+        "externalMetadata": {"chargeId": "selftest_abc", "shop": SHOP, "ref": "selftest"},
+    }
+    body = json.dumps(json.loads(_payload()) | {"amount": 0.01, "metadata": meta}).encode()
+    assert _call(_event(env["secret"], body, msg_id="msg_st")) == 200
+    assert _messages(env["queue_url"]) == []

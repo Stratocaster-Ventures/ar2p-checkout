@@ -1,4 +1,5 @@
-"""App home Lambda and routes: `GET /app`, `GET /app/{proxy+}`, `GET /auth/patch-id-token`.
+"""App home Lambda and routes: `GET /app`, `GET /app/{proxy+}`, `GET /auth/patch-id-token`,
+`POST /app/api/pey`, `GET`/`POST /app/api/self-test`.
 
 Kept out of `app_stack.py` so parallel feature PRs don't collide in one file.
 """
@@ -44,8 +45,9 @@ class AppHome(Construct):
             handler="ar2p_checkout.app_home.handler",
             code=app_code(),
             memory_size=256,
-            # Secret read + DynamoDB + token exchange (5 s HTTP timeout) + KMS, with headroom.
-            timeout=cdk.Duration.seconds(10),
+            # The $0.01 self-test push: the Pey client's create deadline is 20 s; under API Gateway's 30 s.
+            # A cut-off push would only become an uncertain self-test, but don't invite it.
+            timeout=cdk.Duration.seconds(25),
             environment={
                 "SHOPS_TABLE_NAME": shops.table_name,
                 "SECRETS_KEY_ID": secrets_key.key_arn,
@@ -67,10 +69,11 @@ class AppHome(Construct):
         # In a key policy, Resource "*" means this key only.
         role = self.function.role
         assert role is not None
-        # Encrypt-only for the Pey secrets: app home stores them (onboarding) but can never read them back.
+        # App home stores both Pey secrets (onboarding). It decrypts only the key, for the $0.01 self-test it
+        # sends with the shop's own client (US-05); the webhook secret stays write-only here.
         grants = (
             ("kms:Encrypt", ["accessToken", "refreshToken", "peyApiKey", "peyWebhookSecret"]),
-            ("kms:Decrypt", ["accessToken", "refreshToken"]),
+            ("kms:Decrypt", ["accessToken", "refreshToken", "peyApiKey"]),
         )
         for action, attrs in grants:
             secrets_key.add_to_resource_policy(
@@ -95,4 +98,9 @@ class AppHome(Construct):
         for path in ("/app", "/app/{proxy+}", "/auth/patch-id-token"):
             api.add_routes(path=path, methods=[apigw.HttpMethod.GET], integration=integration)
         api.add_routes(path="/app/api/pey", methods=[apigw.HttpMethod.POST], integration=integration)
+        api.add_routes(
+            path="/app/api/self-test",
+            methods=[apigw.HttpMethod.GET, apigw.HttpMethod.POST],
+            integration=integration,
+        )
         cdk.CfnOutput(scope, "AppHomeUrl", value=f"{api.api_endpoint}/app")

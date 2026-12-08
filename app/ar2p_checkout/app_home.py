@@ -7,6 +7,7 @@ API Gateway HTTP API (payload v2.0) → this Lambda. Routes:
   `frame-ancestors` header `verify_app_home_req` builds for this shop and admin.shopify.com.
 - `POST /app/api/pey`: save the shop's Pey key and webhook secret (`pey_setup`). A fetch from the page with
   `Authorization: Bearer <shopify.idToken()>`: the same verifier and claim checks; no token exchange.
+- `POST`/`GET /app/api/self-test`: start / poll the $0.01 self-test (`self_test`), authenticated the same way.
 
 ID token rules (shopify.dev "ID tokens", checked Dec 1, 2026): HS256 with the client secret; `exp` future,
 `nbf` past; `aud` = client id; `iss` and `dest` hostnames match. `shopifyapp` checks the signature
@@ -31,12 +32,13 @@ from aws_lambda_powertools import Logger
 from botocore.config import Config
 from shopify_app.types import RequestInput, Res
 
-from ar2p_checkout import pey_setup, shop_tokens
+from ar2p_checkout import pey_setup, self_test, shop_tokens
 
 logger = Logger(service="app-home")
 
 PATCH_ID_TOKEN_PATH = "/auth/patch-id-token"  # noqa: S105 - a URL path, not a secret
 PEY_API_PATH = "/app/api/pey"
+SELF_TEST_PATH = "/app/api/self-test"
 _SHOP_DOMAIN = re.compile(r"^[a-z0-9][a-z0-9-]*\.myshopify\.com$")
 _AWS_CONFIG = Config(connect_timeout=1, read_timeout=2, retries={"max_attempts": 2, "mode": "standard"})
 
@@ -71,6 +73,13 @@ Luego pega aquí el secreto del webhook que te muestra pey.</s-paragraph>
 <s-paragraph id="pey-error" tone="critical"></s-paragraph>
 <s-button id="pey-save" variant="primary">Guardar</s-button>
 </s-section>
+<s-section heading="Prueba de $$0.01">
+<s-paragraph>Paso 5. Escribe tu celular y te enviaremos un cobro de $$0.01 con tu propia llave de pey.
+Apruébalo en tu app bancaria. Las ventas reales se activan cuando la prueba se completa.</s-paragraph>
+<s-text-field id="st-phone" label="Tu celular (10 dígitos)" autocomplete="tel" inputmode="tel"></s-text-field>
+<s-paragraph id="st-status" data-status="$st_status" aria-live="polite">$st_message</s-paragraph>
+<s-button id="st-send">Enviar prueba de $$0.01</s-button>
+</s-section>
 </s-page>
 <script>
 // Inline is allowed: verify_app_home_req's CSP sets only frame-ancestors.
@@ -104,6 +113,43 @@ document.getElementById("pey-save").addEventListener("click", async () => {
     btn.loading = false;
   }
 });
+// $$0.01 self-test: start with POST, then GET every 3 s while pending (the server polls Pey).
+(() => {
+  const btn = document.getElementById("st-send");
+  const out = document.getElementById("st-status");
+  const auth = async () => ({"Authorization": "Bearer " + (await shopify.idToken())});
+  let timer = null;
+  const show = (res) => {
+    out.textContent = res.message || "";
+    out.dataset.status = res.status || "";
+    clearTimeout(timer);
+    if (res.status === "pending") timer = setTimeout(poll, 3000);
+  };
+  const poll = async () => {
+    try {
+      const res = await fetch("/app/api/self-test", {headers: await auth()});
+      show(await res.json());
+    } catch (e) {
+      timer = setTimeout(poll, 3000);  // a network blip: keep waiting
+    }
+  };
+  btn.addEventListener("click", async () => {
+    btn.loading = true;
+    try {
+      const res = await fetch("/app/api/self-test", {
+        method: "POST",
+        headers: {...(await auth()), "Content-Type": "application/json"},
+        body: JSON.stringify({phone: document.getElementById("st-phone").value || ""}),
+      });
+      show(await res.json());
+    } catch (e) {
+      show({status: "", message: "No pudimos enviar la prueba. Intenta de nuevo."});
+    } finally {
+      btn.loading = false;
+    }
+  });
+  if (out.dataset.status === "pending") poll();
+})();
 </script>
 </body>
 </html>
@@ -187,6 +233,20 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             "headers": {"Content-Type": "application/json"},
             "body": json.dumps(out),
         }
+    if path == SELF_TEST_PATH:
+        # Bearer only, like the Pey save: a link can't send a push or make us poll Pey.
+        bearer = headers.get("authorization", "").startswith("Bearer ")
+        if request["method"] not in ("GET", "POST") or not bearer:
+            return {"statusCode": 405, "headers": {}, "body": ""}
+        if request["method"] == "POST":
+            status, st_out = self_test.start(shop, _json_body(event))
+        else:
+            status, st_out = self_test.status(shop)
+        return {
+            "statusCode": status,
+            "headers": {"Content-Type": "application/json", "Cache-Control": "no-store"},
+            "body": json.dumps(st_out, ensure_ascii=False),
+        }
 
     item = shop_tokens.get(shop)
     if not shop_tokens.has_fresh_token(item):
@@ -225,6 +285,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         "webhook_url": f"https://{event['requestContext']['domainName']}/pey/webhooks/{shop_key}",
         "key_status": key_status,
         "secret_status": secret_status,
+        # The stored status only: rendering the page never calls Pey (the page's script polls).
+        **{f"st_{k}": v for k, v in self_test.view_raw(item).items()},
     }
     body = PAGE.substitute({k: html.escape(v, quote=True) for k, v in values.items()})
     return {

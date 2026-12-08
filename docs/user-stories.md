@@ -38,7 +38,7 @@ As a merchant, I add "Pagar con CoDi (pey)" to my checkout.
   Payments, and a link to add the Thank-you block in the checkout editor.
 - Given my first order with that method, then the step is confirmed automatically.
 
-**US-05 Prove it works with $0.01** · [merchant-onboarding](features/merchant-onboarding.md) · planned
+**US-05 Prove it works with $0.01** · [merchant-onboarding](features/merchant-onboarding.md) · in PR #22
 As a merchant, I run a $0.01 self-test before real sales.
 - Given my own phone, when I start *Prueba de $0.01*, then a $0.01 CoDi request reaches my phone through my own key,
   and after I approve it I see ✓ and the seconds it took.

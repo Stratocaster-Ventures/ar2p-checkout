@@ -361,6 +361,10 @@ def _complete(ctx: Ctx, item: dict[str, Any], charge: Charge | None, body: dict[
         raise BusinessError(
             "not_found", "El pedido borrador ya no existe; crea un nuevo checkout.", "unrecoverable"
         )
+    if payment.self_test_blocks(shop, draft.total):
+        # Prod, before the draft is completed: no order, no push for a shop that hasn't passed its self-test.
+        raise BusinessError("store_not_configured", "Esta tienda aún no termina su configuración de CoDi.",
+                            "unrecoverable")  # fmt: skip
     auth = _authorize(ctx, item, body, phone, draft.total)
     if charge is not None and charge.state is State.EXPIRED and auth.jti == item.get("jti"):
         raise AuthError("AUTH_REPLAYED")  # a new CoDi request needs a new authorization

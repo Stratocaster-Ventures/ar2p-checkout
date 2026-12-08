@@ -9,6 +9,7 @@ most once per order. Spec: docs/features/codi-checkout-payment.md.
 from __future__ import annotations
 
 import contextlib
+import os
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -39,6 +40,18 @@ logger = Logger(service="worker", child=True)
 # Statuses in which the order still waits for our payment (shopify.dev OrderDisplayFinancialStatus 2026-10).
 _OPEN_STATUSES = frozenset({"PENDING", "PARTIALLY_PAID"})
 STUCK_PAID_AFTER = timedelta(minutes=2)
+
+
+SELF_TEST_FREE_CENTAVOS = 1  # what a shop may charge before its $0.01 self-test passes (in prod)
+
+
+def self_test_blocks(shop: Shop, centavos: int) -> bool:
+    """Prod only: no real amount before the shop's $0.01 self-test passed (US-05, merchant-onboarding.md).
+
+    Outside prod there is deliberately no gate: the client is capped at 0.01 MXN (`peyLive`, ADR 010) or
+    talks to a Pey double that moves no money (ADR 011)."""
+    prod = os.environ.get("STAGE") == "prod"
+    return prod and not shop.self_test_passed and centavos > SELF_TEST_FREE_CENTAVOS
 
 
 class RetryLater(Exception):
@@ -127,6 +140,14 @@ def push_charge(deps: Deps, shop: Shop, order: Order, charge_id: str) -> None:
     charge = deps.repo.get(charge_id)
     if charge.state is not State.CREATED:
         return  # already pushed, failed or settled: a replay
+    if self_test_blocks(shop, charge.amount_centavos):
+        # Before any client, intent or push: the merchant hasn't proven their key with the $0.01 self-test.
+        failed = deps.repo.apply(
+            charge_id, Event.PUSH_REJECTED, deps.now(), error="self_test_required"
+        ).charge
+        _log(failed, "charge.failed", "Self-test not passed; real amounts blocked", "warning",
+             reason="self_test_required")  # fmt: skip
+        return
     if not shop.auto_send:
         _log(charge, "charge.waiting_phone", "autoSend off; waiting for the buyer")
         return

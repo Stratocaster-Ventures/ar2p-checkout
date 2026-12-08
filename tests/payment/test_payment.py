@@ -275,3 +275,42 @@ def test_redelivered_order_does_not_spend_a_num_ref(world: World) -> None:
     create(world)
     shop = world.repo._shops.get_item(Key={"shop": SHOP})["Item"]
     assert shop["numRefSeq"] == 1
+
+
+# ---- self-test gate (US-05, merchant-onboarding.md "The gate") ---------------------------------------------
+
+
+def test_prod_blocks_real_amounts_until_the_self_test_passes(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STAGE", "prod")
+    create(world)
+    first = world.charge()
+    create(world)  # redelivery: no second transition
+    assert first.state is State.FAILED and first.error == "self_test_required"
+    assert world.charge().version == first.version
+    assert world.pey.pushes == [] and world.attention == []
+    assert not world.repo.push_in_flight(first.charge_id, world.clock())  # no intent claimed
+
+    world.repo._shops.update_item(
+        Key={"shop": SHOP}, UpdateExpression="SET selfTestPassedAt = :t", ExpressionAttributeValues={":t": 1}
+    )
+    payment.start_charge(world.deps, SHOP, "1002", [METHOD])  # after a pass, a new order pushes
+    assert len(world.pey.pushes) == 1
+
+
+def test_prod_allows_one_centavo_without_a_pass(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STAGE", "prod")
+    world.admin.order_ = replace(world.admin.order_, outstanding="0.01")
+    create(world)
+    assert world.charge().state is State.REQUESTED and len(world.pey.pushes) == 1
+
+
+@pytest.mark.parametrize("stage", ["dev", None])
+def test_no_gate_outside_prod(world: World, monkeypatch: pytest.MonkeyPatch, stage: str | None) -> None:
+    if stage:
+        monkeypatch.setenv("STAGE", stage)
+    else:
+        monkeypatch.delenv("STAGE", raising=False)
+    create(world)
+    assert world.charge().state is State.REQUESTED

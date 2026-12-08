@@ -2,8 +2,9 @@
 
 `POST /app/api/pey` (app home, ID token already verified) → validate → optional live key check → one
 conditional write on the `Shops` row. Secrets are KMS-encrypted with context `{shop, attr}`
-(`shop_tokens.encrypt`); the app-home role may Encrypt them but never Decrypt them. Nothing secret is logged
-or sent back: the page shows the key's last 4 characters and "Secreto guardado".
+(`shop_tokens.encrypt`); the app-home role may Encrypt both but Decrypt only the key (the $0.01 self-test,
+step 5), never the webhook secret. Saving a new key resets the self-test. Nothing secret is logged or
+sent back: the page shows the key's last 4 characters and "Secreto guardado".
 """
 
 from __future__ import annotations
@@ -43,6 +44,16 @@ KEY_VERIFIED = "Llave guardada: ••••{last4}. Verificada con pey."
 KEY_UNVERIFIED = "Llave guardada: ••••{last4}. Se verificará con la prueba de $0.01."
 SECRET_NONE = "Aún no has guardado el secreto."  # noqa: S105 - UI copy
 SECRET_SAVED = "Secreto guardado"  # noqa: S105 - UI copy
+
+
+SELF_TEST_RESET = (
+    "selfTestPassedAt",
+    "selfTestStatus",
+    "selfTestId",
+    "selfTestTxnId",
+    "selfTestError",
+    "selfTestSecondsToPaid",
+)
 
 
 class Problem(Exception):
@@ -131,11 +142,14 @@ def save(shop: str, key: str | None, secret: str | None, verified: bool) -> dict
     if secret is not None:
         sets.append("peyWebhookSecret = :w")
         values[":w"] = {"B": shop_tokens.encrypt(shop, "peyWebhookSecret", secret)}
+    # A self-test proves the key it ran with: a new key resets it (and closes the prod gate) until it passes
+    # again. An in-flight test loses its id, so a payment to the old key can't pass it. The daily count stays.
+    removes = " REMOVE " + ", ".join(SELF_TEST_RESET) if key is not None else ""
     try:
         out = shop_tokens._ddb().update_item(
             TableName=os.environ["SHOPS_TABLE_NAME"],
             Key={"shop": {"S": shop}},
-            UpdateExpression="SET " + ", ".join(sets),
+            UpdateExpression="SET " + ", ".join(sets) + removes,
             ConditionExpression="#s = :active",
             ExpressionAttributeNames={"#s": "status"},
             ExpressionAttributeValues=values,

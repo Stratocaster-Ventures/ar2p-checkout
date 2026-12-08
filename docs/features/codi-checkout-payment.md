@@ -27,6 +27,10 @@ required, Thank-you block) is in [reference/shopify.md §4](../reference/shopify
    - No Pey key saved yet (onboarding step 1 not done): charge `FAILED` with `pey_not_configured`, a warning
      log, no push intent, no job retry. A key saved later serves new orders; this charge stays `FAILED`
      (Q-PEY-NOT-CONFIGURED-RESEND).
+   - **Prod only:** a shop without a passed $0.01 self-test (`Shops.selfTestPassedAt`, US-05) and an amount above
+     0.01 MXN: charge `FAILED` with `self_test_required`, checked before the client, the push intent or any Pey
+     call; redelivery is a no-op. No gate outside prod (the client is capped or talks to a Pey double).
+     [merchant-onboarding.md, "Prueba de $0.01"](merchant-onboarding.md#prueba-de-001-step-5-us-05).
    - If `autoSend` is on: a push-intent lease (`claim_push`, [ADR 008](../adr/008-push-intent-lease.md)) is written
      before the call, then `POST /codi/pn` with the shop's own Pey key (`amount`, `phoneNumber`, `concept`,
      `numRef`, `expiration`, `metadata {chargeId, shop, ref}`) → `REQUESTED`, store `transactionId` and `codiId`,
@@ -61,6 +65,7 @@ required, Thank-you block) is in [reference/shopify.md §4](../reference/shopify
 | Merchant marked the order paid by hand first | `NEEDS_ATTENTION` (duplicate payment) |
 | No phone, or invalid | `FAILED` (`phone_missing` / `phone_invalid`), no push |
 | Shop has no Pey key yet | `FAILED` (`pey_not_configured`), no push, no retry to the DLQ; redelivery is a no-op |
+| Prod, self-test not passed, amount > 0.01 MXN | `FAILED` (`self_test_required`) before any push; redelivery is a no-op. A self-test `chargeId` (`selftest_…`) on a Pey webhook is answered 200 and not queued |
 | Pey `INVALID_STATE` (CoDi not enabled on the key) | `FAILED`; the $0.01 self-test should have caught it in onboarding |
 | Worker dies mid-push | The lease runs out → `PUSH_UNCERTAIN` → `NEEDS_ATTENTION`, never re-pushed |
 | Webhook arrives before the create response | The job retries until `PUSH_ACCEPTED` is recorded |
