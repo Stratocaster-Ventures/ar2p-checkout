@@ -23,6 +23,7 @@ from constructs import Construct
 
 from ar2p_checkout_infra.app_home import AppHome
 from ar2p_checkout_infra.lambda_code import app_code
+from ar2p_checkout_infra.ucp_api import PREFIX as UCP_PREFIX
 from ar2p_checkout_infra.ucp_api import add_ucp_api
 
 # Deploy config a prod stack can't run without (public values only; secrets live in Secrets Manager).
@@ -322,7 +323,7 @@ class CheckoutAppStack(cdk.Stack):
         self.shops.grant(webhooks_fn, "dynamodb:UpdateItem")  # app/uninstalled: REMOVE only, so no KMS
 
         api = apigw.HttpApi(self, "HttpApi", create_default_stage=False)
-        apigw.HttpStage(
+        http_stage = apigw.HttpStage(
             self,
             "DefaultStage",
             http_api=api,
@@ -394,6 +395,72 @@ class CheckoutAppStack(cdk.Stack):
             log_group=_log_group,
             client_secret=client_secret,
         )
+        self._ops_guards(stage, api, http_stage, alert_action)
+
+    def _ops_guards(
+        self,
+        stage: str,
+        api: apigw.HttpApi,
+        http_stage: apigw.HttpStage,
+        alert_action: cw_actions.SnsAction,
+    ) -> None:
+        """Readiness review S3/S5: own throttles for webhooks and draft creation, plus the missing alarms."""
+        cfn_stage = http_stage.node.default_child
+        assert isinstance(cfn_stage, apigw.CfnStage)
+        hook = {"ThrottlingRateLimit": 100, "ThrottlingBurstLimit": 200}
+        cfn_stage.add_property_override(
+            "RouteSettings",
+            {
+                # Explicit, higher limits for Shopify and Pey deliveries than the public routes' default.
+                "POST /shopify/webhooks": hook,
+                "POST /pey/webhooks/{shopKey}": hook,
+                # Each call creates a Shopify draft order (reserves stock, spends the Admin API budget).
+                f"POST {UCP_PREFIX}/v1/checkout-sessions": {
+                    "ThrottlingRateLimit": 5,
+                    "ThrottlingBurstLimit": 10,
+                },
+            },
+        )
+        http_stage.node.add_dependency(api)  # routes (children of the API) exist before the stage names them
+
+        def alarm(name: str, metric: cloudwatch.IMetric, threshold: int = 0) -> None:
+            cloudwatch.Alarm(
+                self,
+                name,
+                metric=metric,
+                threshold=threshold,
+                comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+                evaluation_periods=1,
+                treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
+            ).add_alarm_action(alert_action)
+
+        five_min = cdk.Duration.minutes(5)
+        fns = {
+            "ShopifyWebhooks": self.node.find_child("ShopifyWebhooks"),
+            "PeyWebhooks": self.node.find_child("PeyWebhooks"),
+            "ExtApi": self.node.find_child("ExtApi"),
+            "AppHome": self.node.find_child("AppHome").node.find_child("Function"),
+        }
+        for name, fn in fns.items():
+            assert isinstance(fn, lambda_.Function), name
+            alarm(f"{name}Errors", fn.metric_errors(period=five_min))
+        # The handlers catch enqueue failures and answer 500 (the sender retries), so Lambda Errors can't see
+        # them. One bad signature is likely a scanner; a burst means a rotated secret or an attack.
+        for name in ("ShopifyWebhooks", "PeyWebhooks"):
+            fn = fns[name]
+            assert isinstance(fn, lambda_.Function)
+            for suffix, event, threshold in (
+                ("EnqueueFailed", "webhook.enqueue_failed", 0),
+                ("SignatureInvalid", "webhook.signature_invalid", 5),
+            ):
+                mf = fn.log_group.add_metric_filter(
+                    f"{suffix}Filter",
+                    filter_pattern=logs.FilterPattern.string_value("$.event", "=", event),
+                    metric_namespace=f"AR2PCheckout/{stage}",
+                    metric_name=f"{name}{suffix}",
+                    metric_value="1",
+                )
+                alarm(f"{name}{suffix}", mf.metric(statistic="Sum", period=five_min), threshold)
 
     def _checkout_payment(
         self,
