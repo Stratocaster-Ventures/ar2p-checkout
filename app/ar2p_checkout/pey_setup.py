@@ -66,8 +66,9 @@ def statuses(item: dict[str, Any] | None) -> tuple[str, str]:
 def _decodes(secret: str) -> bool:
     """Standard Webhooks secrets are `whsec_` + base64. A paste with one stray character still matches the
     prefix but can never verify a webhook (dev, Dec 7), so refuse it here instead of failing every webhook."""
-    try:
-        return len(base64.b64decode(secret.removeprefix("whsec_"), validate=True)) >= 16
+    body = secret.removeprefix("whsec_")
+    try:  # padding optional, as in the standardwebhooks verifier
+        return len(base64.b64decode(body + "=" * (-len(body) % 4), validate=True)) >= 16
     except binascii.Error:
         return False
 

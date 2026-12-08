@@ -46,7 +46,8 @@ ship as one *Conecta pey* section on the app home (in PR):
   401. A request without the bearer header (an `id_token` in the query) or not a `POST` → 405, nothing written.
   The bearer token is the CSRF defense. No token exchange on this route.
 - **Validation** (after trimming): key = 8–512 printable ASCII characters, no whitespace (Pey documents no key
-  format, so no prefix check; Q-PEY-KEY-FORMAT); secret = `whsec_` + 1–500 printable ASCII characters. Anything
+  format, so no prefix check; Q-PEY-KEY-FORMAT); secret = `whsec_` + standard base64 (padding optional, as the
+  Standard Webhooks verifier accepts) that decodes to ≥ 16 bytes, ≤ 500 characters. Anything
   invalid → 400 with a Spanish message, nothing saved (one bad field fails the whole save).
 - **Live key check** only where the worker's own client may reach live Pey (`pey_setup.pey_live()`: `STAGE=prod`,
   or a non-prod stage deployed with `-c peyLive=true`, [ADR 010](../adr/010-live-pey-outside-prod-by-opt-in.md)):

@@ -145,6 +145,14 @@ def test_invalid_input_is_400_in_spanish_and_saves_nothing(installed: dict[str, 
     assert row(installed) == before
 
 
+def test_a_valid_secret_saves_with_or_without_base64_padding(installed: dict[str, Any]) -> None:
+    # The verifier (standardwebhooks) accepts unpadded secrets; so must the form (review of PR #15).
+    padded = base64.b64encode(secrets.token_bytes(32)).decode()  # 44 chars, ends with "="
+    for whsec in ("whsec_" + padded, "whsec_" + padded.rstrip("=")):
+        resp = post(id_token(installed["secret"]), {"webhookSecret": whsec})
+        assert resp["statusCode"] == 200, (len(whsec), resp["body"])
+
+
 def test_unparseable_body_is_400(installed: dict[str, Any]) -> None:
     assert post(id_token(installed["secret"]), None, raw="{not json")["statusCode"] == 400
 
