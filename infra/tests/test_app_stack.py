@@ -228,8 +228,8 @@ def test_alarms_notify_alerts_topic(dev: Template, prod: Template) -> None:
         (topic,) = template.find_resources("AWS::SNS::Topic")
         template.resource_count_is("AWS::SNS::Subscription", 0)  # Jose subscribes after deploy
         alarms = template.find_resources("AWS::CloudWatch::Alarm").values()
-        # DLQ, ChargeNeedsAttention, sweep failures, 2 signature bursts, errors on 6 functions
-        assert len(alarms) == 11
+        # DLQ, ChargeNeedsAttention, sweeps, errors on 6 functions, 2 x (enqueue failed, signature burst)
+        assert len(alarms) == 13
         for alarm in alarms:
             assert alarm["Properties"]["AlarmActions"] == [{"Ref": topic}]
     dev.has_resource_properties(
@@ -504,7 +504,10 @@ def test_webhooks_and_draft_creation_have_their_own_throttle(dev: Template) -> N
     assert routes and set(settings) <= route_keys  # every key names a real route, or the stage update fails
     assert settings["POST /s/{shopKey}/ucp/v1/checkout-sessions"]["ThrottlingRateLimit"] <= 5
     for hook in ("POST /shopify/webhooks", "POST /pey/webhooks/{shopKey}"):
-        assert settings[hook]["ThrottlingRateLimit"] >= 50
+        assert (
+            settings[hook]["ThrottlingRateLimit"]
+            > stage["Properties"]["DefaultRouteSettings"]["ThrottlingRateLimit"]
+        )
     assert set(routes) <= set(stage.get("DependsOn", []))
 
 
@@ -515,5 +518,6 @@ def test_every_http_lambda_has_an_error_alarm(dev: Template) -> None:
         assert f"{fn}Errors" in names, fn
     filters = dev.find_resources("AWS::Logs::MetricFilter").values()
     patterns = {f["Properties"]["FilterPattern"] for f in filters}
-    assert patterns == {'{ $.event = "webhook.signature_invalid" }'}
-    assert "ShopifyWebhooksSignatureInvalid" in names and "PeyWebhooksSignatureInvalid" in names
+    assert patterns == {'{ $.event = "webhook.signature_invalid" }', '{ $.event = "webhook.enqueue_failed" }'}
+    for fn in ("ShopifyWebhooks", "PeyWebhooks"):
+        assert f"{fn}SignatureInvalid" in names and f"{fn}EnqueueFailed" in names

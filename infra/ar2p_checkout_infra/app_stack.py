@@ -407,7 +407,7 @@ class CheckoutAppStack(cdk.Stack):
         """Readiness review S3/S5: own throttles for webhooks and draft creation, plus the missing alarms."""
         cfn_stage = http_stage.node.default_child
         assert isinstance(cfn_stage, apigw.CfnStage)
-        hook = {"ThrottlingRateLimit": 50, "ThrottlingBurstLimit": 100}
+        hook = {"ThrottlingRateLimit": 100, "ThrottlingBurstLimit": 200}
         cfn_stage.add_property_override(
             "RouteSettings",
             {
@@ -444,18 +444,23 @@ class CheckoutAppStack(cdk.Stack):
         for name, fn in fns.items():
             assert isinstance(fn, lambda_.Function), name
             alarm(f"{name}Errors", fn.metric_errors(period=five_min))
-        # One bad signature is likely a scanner; a burst means a rotated secret or an attack.
+        # The handlers catch enqueue failures and answer 500 (the sender retries), so Lambda Errors can't see
+        # them. One bad signature is likely a scanner; a burst means a rotated secret or an attack.
         for name in ("ShopifyWebhooks", "PeyWebhooks"):
             fn = fns[name]
             assert isinstance(fn, lambda_.Function)
-            mf = fn.log_group.add_metric_filter(
-                "SignatureInvalidFilter",
-                filter_pattern=logs.FilterPattern.string_value("$.event", "=", "webhook.signature_invalid"),
-                metric_namespace=f"AR2PCheckout/{stage}",
-                metric_name=f"{name}SignatureInvalid",
-                metric_value="1",
-            )
-            alarm(f"{name}SignatureInvalid", mf.metric(statistic="Sum", period=five_min), threshold=5)
+            for suffix, event, threshold in (
+                ("EnqueueFailed", "webhook.enqueue_failed", 0),
+                ("SignatureInvalid", "webhook.signature_invalid", 5),
+            ):
+                mf = fn.log_group.add_metric_filter(
+                    f"{suffix}Filter",
+                    filter_pattern=logs.FilterPattern.string_value("$.event", "=", event),
+                    metric_namespace=f"AR2PCheckout/{stage}",
+                    metric_name=f"{name}{suffix}",
+                    metric_value="1",
+                )
+                alarm(f"{name}{suffix}", mf.metric(statistic="Sum", period=five_min), threshold)
 
     def _checkout_payment(
         self,

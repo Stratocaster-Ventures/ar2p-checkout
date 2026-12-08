@@ -290,6 +290,7 @@ All four tables exist in CDK as of PR #4 (`Events` since PR #1). Prod: PITR on a
   | UCP API errors > 0 in 5 min | UCP PR |
   | `ShopifyWebhooks`, `PeyWebhooks`, `ExtApi`, `AppHome` errors > 0 in 5 min | ops-guards PR |
   | `webhook.signature_invalid` log events > 5 in 5 min, per webhook Lambda (metric filter, `AR2PCheckout/{stage}`) | ops-guards PR |
+  | `webhook.enqueue_failed` > 0 in 5 min, per webhook Lambda (caught and answered 500, so Lambda errors miss it) | ops-guards PR |
   | Charges stuck in `PAID` (not `SETTLED`) > 2 min | the sweeper settles them (PR #7), but **no alarm yet** (Q-STUCK-PAID-ALARM) |
 
 - **`ChargeNeedsAttention` contract** (the worker must emit exactly this): Powertools metric, unit Count, value 1
@@ -297,6 +298,6 @@ All four tables exist in CDK as of PR #4 (`Events` since PR #1). Prod: PITR on a
   code (`Metrics(service="worker")`) because the UCP Lambda also sends pushes through `worker.deps()` and flushes
   with `@worker.metrics.log_metrics`. It counts transitions, not a live stock of stuck charges.
 - Throttling: stage default 50 rps / burst 100; route settings give `POST /shopify/webhooks` and
-  `POST /pey/webhooks/{shopKey}` an explicit 50 / 100, and `POST /s/{shopKey}/ucp/v1/checkout-sessions` 5 / 10 (each
+  `POST /pey/webhooks/{shopKey}` a higher 100 / 200, and `POST /s/{shopKey}/ucp/v1/checkout-sessions` 5 / 10 (each
   call creates a Shopify draft order).
 - Metrics `SecondsToPaid` = `paidAt − requestedAt` and `SecondsToSettled`; `paid_via` (webhook / poll).
