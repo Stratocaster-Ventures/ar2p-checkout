@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Read-only block (states Requested / Paid / Expired / Failed) and `GET /ext/charges`: in PR. Needs-phone, resend and QR: planned. |
+| **Status** | Read-only block (states Requested / Paid / Expired / Failed) and `GET /ext/charges`: shipped (PR #16, Dec 8), deployed on dev; the storefront install waits on `shopify app deploy`. Needs-phone, resend and QR: planned. |
 | **Code** | `extensions/thank-you-codi/` (Preact, Shopify-hosted); `app/ar2p_checkout/ext_api.py` |
 | **Related** | [reference/shopify.md §3](../reference/shopify.md#3-routes); [codi-checkout-payment.md](codi-checkout-payment.md); US-10 to US-15 |
 
