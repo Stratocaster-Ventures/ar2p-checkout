@@ -42,7 +42,8 @@ Why this shape (verified Nov 30, 2026):
 root `shopify.app.toml` is the **dev** instance (Dec 2, 2026): Dev Dashboard app "AR2P Checkout", installed on the
 dev store `ar2p-demo-mx.myshopify.com`, pointing at the `AR2PCheckoutApp-dev` API. Push changes with
 `shopify app deploy --allow-updates` (validate first with `shopify app config validate`). The checkout dev stack must
-be deployed with the same id: `cdk deploy -c stage=dev -c shopifyClientId=<client_id>`; the client secret is in
+be deployed with the same id: `cdk deploy -c stage=dev -c shopifyClientId=<client_id>` (prod also needs
+`ucp_platform_profile`, `ucp_platform_issuer` and `ucp_platform_jwks`, and refuses to synth without them); the client secret is in
 Secrets Manager `/dev/ar2p-checkout/shopify-client-secret`. Lambdas cache it per container, so after rotating it,
 force new containers (e.g. `aws lambda update-function-configuration --description ...`). The shape:
 

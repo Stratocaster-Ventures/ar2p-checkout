@@ -65,7 +65,7 @@ DLQ 14-day retention), `JobsDlqNotEmpty` alarm, the Lambda with least-privilege 
   topic queued; unknown topic not queued; enqueue failure releases the claim so the retry works; oversized payload;
   logs never contain the body or secret.
 - `infra/tests/test_app_stack.py`: no IAM `*`; `Events` on demand with TTL; PITR + Retain on prod only; DLQ and
-  alarm; arm64/py3.12; reserved concurrency on prod; no Secrets Manager secret created; route and throttling.
+  alarm; arm64/py3.12; no reserved concurrency (open-questions C14); no Secrets Manager secret created; route and throttling.
 - Local: `uv run --all-packages --with "moto[server]" python scripts/e2e_shopify_webhooks.py` (DynamoDB Local on
   `:8000`).
 - Not yet: E4 end to end (needs the worker), and S2 against real Shopify deliveries

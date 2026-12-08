@@ -7,10 +7,18 @@ from aws_cdk.assertions import Match, Template
 
 from ar2p_checkout_infra.app_stack import CheckoutAppStack
 
+PROD = {  # public deploy config prod requires (PROD_CONTEXT)
+    "shopifyClientId": "test-client-id",
+    "ucp_platform_profile": "https://platform.example.test/.well-known/ucp",
+    "ucp_platform_issuer": "https://platform.example.test",
+    "ucp_platform_jwks": '{"keys": []}',
+}
+
 
 def synth(stage: str, **context: Any) -> Template:
     # Skip asset bundling (uv + network) in unit tests; `make synth` bundles for real.
-    app = cdk.App(context={"aws:cdk:bundling-stacks": [], **context})
+    base = PROD if stage == "prod" else {}
+    app = cdk.App(context={"aws:cdk:bundling-stacks": [], **base, **context})
     return Template.from_stack(CheckoutAppStack(app, f"AR2PCheckoutApp-{stage}", stage=stage))
 
 
@@ -266,7 +274,9 @@ def test_webhook_lambda_shape(dev: Template, prod: Template) -> None:
             },
         },
     )
-    prod.has_resource_properties("AWS::Lambda::Function", {"ReservedConcurrentExecutions": 10})
+    # No reservations: the account quota (10) refuses them, and prod's first deploy would roll back.
+    for f in prod.find_resources("AWS::Lambda::Function").values():
+        assert "ReservedConcurrentExecutions" not in f["Properties"]
 
 
 def test_no_secret_value_in_template(dev: Template) -> None:
@@ -322,10 +332,7 @@ def test_prod_worker_has_no_live_cap_override_and_no_base_url(prod: Template) ->
 
 def test_pey_webhook_route(dev: Template, prod: Template) -> None:
     dev.has_resource_properties("AWS::ApiGatewayV2::Route", {"RouteKey": "POST /pey/webhooks/{shopKey}"})
-    prod.has_resource_properties(
-        "AWS::Lambda::Function",
-        {"Handler": "ar2p_checkout.pey_webhooks.handler", "ReservedConcurrentExecutions": 10},
-    )
+    prod.has_resource_properties("AWS::Lambda::Function", {"Handler": "ar2p_checkout.pey_webhooks.handler"})
 
 
 def test_ucp_routes_lambda_and_least_privilege(dev: Template, prod: Template) -> None:
@@ -459,6 +466,14 @@ def test_a_pey_double_on_dev_gets_only_the_simulator_phone(prod: Template) -> No
 def test_a_pey_double_must_be_https_and_never_live_pey(url: str) -> None:
     with pytest.raises(ValueError, match="never the live"):
         synth("dev", pey_base_url=url)
+
+
+@pytest.mark.parametrize(
+    "missing", ["shopifyClientId", "ucp_platform_profile", "ucp_platform_issuer", "ucp_platform_jwks"]
+)
+def test_prod_refuses_to_synth_without_its_deploy_config(missing: str) -> None:
+    with pytest.raises(ValueError, match=missing):
+        synth("prod", **{missing: ""})
 
 
 def test_ext_api_is_read_only_and_routed(dev: Template) -> None:

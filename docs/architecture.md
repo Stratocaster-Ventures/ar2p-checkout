@@ -267,8 +267,8 @@ All four tables exist in CDK as of PR #4 (`Events` since PR #1). Prod: PITR on a
 
 - One AWS account, region `us-east-2` (Q-REGION, decided Dec 1), CLI profile `ar2p`.
 - AWS budget of $20/month, `ar2p-monthly`, created by the prod stack only (PR #4), notifying the alerts topic.
-- Reserved concurrency 10 on the Shopify webhook Lambda, prod only (PR #1). Check the account's concurrency quota
-  first.
+- No reserved concurrency on the webhook Lambdas: the account's whole quota is 10 (open-questions C14). Restore
+  after the quota is raised.
 - **Shopify IP allowlist.** Required for custom-distribution installs on stores outside Jose's organization (since
   Nov 20, 2026). Lambda egress is dynamic, so allow AWS's ASNs (AS16509, AS14618) and the deployment's countries.
 - CI (GitHub Actions): lint, type checks, unit and contract tests, `cdk synth`, gitleaks. Deploys are manual
@@ -290,6 +290,7 @@ All four tables exist in CDK as of PR #4 (`Events` since PR #1). Prod: PITR on a
   | Charges stuck in `PAID` (not `SETTLED`) > 2 min | the sweeper settles them (PR #7), but **no alarm yet** (Q-STUCK-PAID-ALARM) |
 
 - **`ChargeNeedsAttention` contract** (the worker must emit exactly this): Powertools metric, unit Count, value 1
-  per transition into `NEEDS_ATTENTION`, namespace `AR2PCheckout/{stage}`, `POWERTOOLS_SERVICE_NAME=worker` (gives
-  the `service=worker` dimension). It counts transitions, not a live stock of stuck charges.
+  per transition into `NEEDS_ATTENTION`, namespace `AR2PCheckout/{stage}`, dimension `service=worker`, pinned in
+  code (`Metrics(service="worker")`) because the UCP Lambda also sends pushes through `worker.deps()` and flushes
+  with `@worker.metrics.log_metrics`. It counts transitions, not a live stock of stuck charges.
 - Metrics `SecondsToPaid` = `paidAt − requestedAt` and `SecondsToSettled`; `paid_via` (webhook / poll).

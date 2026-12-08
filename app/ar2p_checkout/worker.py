@@ -30,7 +30,9 @@ from ar2p_checkout.shopify_admin import ShopifyAdmin
 from ar2p_checkout.shops import Shop, ShopStore
 
 logger = Logger(service="worker")
-metrics = Metrics()  # namespace from POWERTOOLS_METRICS_NAMESPACE = AR2PCheckout/{stage}
+# Namespace from POWERTOOLS_METRICS_NAMESPACE = AR2PCheckout/{stage}. The `service` dimension is pinned:
+# the UCP Lambda also sends pushes through `deps()`, and the ChargeNeedsAttention alarm wants service=worker.
+metrics = Metrics(service="worker")
 SIM_KEY = "sim-key-not-real"  # what a Pey double (ADR 011) gets instead of the shop's key
 _AWS_CONFIG = Config(connect_timeout=2, read_timeout=5, retries={"max_attempts": 3, "mode": "standard"})
 
