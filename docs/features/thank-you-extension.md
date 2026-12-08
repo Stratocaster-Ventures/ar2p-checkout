@@ -2,14 +2,35 @@
 
 | | |
 |---|---|
-| **Status** | planned |
-| **Code** | planned: `extensions/thank-you-codi/` (Preact, Shopify-hosted); `app/ar2p_checkout/ext_api.py` |
+| **Status** | Read-only block (states Requested / Paid / Expired / Failed) and `GET /ext/charges`: in PR. Needs-phone, resend and QR: planned. |
+| **Code** | `extensions/thank-you-codi/` (Preact, Shopify-hosted); `app/ar2p_checkout/ext_api.py` |
 | **Related** | [reference/shopify.md §3](../reference/shopify.md#3-routes); [codi-checkout-payment.md](codi-checkout-payment.md); US-10 to US-15 |
 
 The buyer sees the CoDi request's live state right after placing the order: confirm a phone, "Revisa tu celular"
 with a countdown, resend, QR (P1), and "Pagado ✓".
 
-## Behavior
+## Shipped first: the read-only block (Dec 8)
+
+The push is already sent by `orders/create` (codi-checkout-payment.md) with the phone from the order, so the block
+only has to show its state. `GET /ext/charges?order_id=<order GID>` (`ext_api.py`):
+
+- Verifies the session token with `verify_checkout_ui_ext_req`. The shop comes only from its `dest`.
+- Accepts only `gid://shopify/Order/<n>` (`OrderConfirmationApi.order.id`, "a GID in the GraphQL Admin API"). It
+  reads the order's head charge, `Charges` `GetItem` only, and returns `{status, amountCentavos, expiresAt?}`:
+  `pending` (CREATED: not sent yet, so the block shows nothing), `requested`, `paid`, `checking` (NEEDS_ATTENTION:
+  money may or may not have moved, so the copy is neutral, never "paid" or "failed"), `expired`, `failed`,
+  `refunded`, or `none` (not a CoDi order yet). No phone, no Pey ids. Every answer carries
+  `Access-Control-Allow-Origin: *`, because the extension runs on another origin and the bearer token authenticates.
+- It can't trigger a push, so the abuse limits below (60 min, ≤ 3 sends) only matter for the planned send/resend
+  routes.
+
+The block polls every 3 s while `requested`, until `expiresAt` + 1 min (or 15 min with no expiry), and for up to
+60 s while `none`/`pending` (orders/create and the push may land after the page renders). It stops after 5
+consecutive errors, and otherwise renders nothing. Copy: "Revisa tu celular" with the amount and a countdown, "Pagado ✓", "La
+solicitud venció" and "No pudimos enviar la solicitud CoDi". The API URL is the dev stage's (a constant in
+`ThankYou.jsx`). Publishing needs the `network_access` request approved in the Dev Dashboard.
+
+## Behavior (full design)
 
 - Targets: `purchase.thank-you.block.render` (the order may not exist yet; the id comes from
   `OrderConfirmationApi`) and `customer-account.order-status.block.render` (later visits).
