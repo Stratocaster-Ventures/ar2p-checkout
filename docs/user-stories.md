@@ -112,10 +112,11 @@ As the operator, I need forged deliveries rejected and real ones processed exact
 - Given the same `X-Shopify-Webhook-Id` twice, then one job is queued.
 - Given queuing fails or the Lambda dies mid-delivery, then Shopify's retry is processed, not swallowed.
 
-**US-21 Honor GDPR requests** · [gdpr-webhooks](features/gdpr-webhooks.md) · intake shipped (PR #1); worker planned
+**US-21 Honor GDPR requests** · [gdpr-webhooks](features/gdpr-webhooks.md) · intake shipped (PR #1); worker in PR (S6)
 As the operator, I answer Shopify's compliance webhooks.
 - Given `customers/data_request`, `customers/redact` or `shop/redact`, then the app answers 200, queues only the ids
-  it needs, and the worker returns or deletes that data.
+  it needs, and the worker deletes that data (`shop/redact`, `customers/redact`) or alerts me to compile it by hand
+  (`customers/data_request`, runbook §8).
 
 **US-30 Know when a charge needs a human** · [data-infra](features/data-infra.md) · alarm shipped (PR #4)
 As the operator, I'm alerted when money moved but the order can't settle automatically.

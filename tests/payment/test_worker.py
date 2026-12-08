@@ -15,6 +15,7 @@ import respx
 from ar2p.pey import PeyGuardError, PeyOutcomeUnknown
 from ar2p_checkout import shop_tokens, worker
 from ar2p_checkout.charges import State
+from ar2p_checkout.shopify_webhooks import _gdpr_identifiers
 from ar2p_checkout.shops import shop_from_item
 from tests.payment.conftest import METHOD, SHOP, World, plain_decrypt, shop_item
 
@@ -334,3 +335,41 @@ def test_dead_refresh_token_hands_a_paid_charge_to_a_human(handler_world: World)
     assert worker.handler({"Records": [_record(paid)]}, CTX) == {"batchItemFailures": []}
     assert w.charge().state is State.NEEDS_ATTENTION and w.admin.mark_calls == 0
     assert [c.charge_id for c in w.attention] == [cid]
+
+
+def test_compliance_jobs_reach_gdpr_and_a_data_request_is_alarmed(
+    handler_world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    w = handler_world
+    ddb = boto3.resource("dynamodb", region_name="us-east-1")
+    ddb.create_table(
+        TableName="pay-Checkouts", BillingMode="PAY_PER_REQUEST",
+        KeySchema=[{"AttributeName": "checkoutId", "KeyType": "HASH"}],
+        AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"} for n in ("checkoutId", "shop")],
+        GlobalSecondaryIndexes=[{"IndexName": "byShop", "Projection": {"ProjectionType": "ALL"},
+                                 "KeySchema": [{"AttributeName": "shop", "KeyType": "HASH"}]}],
+    )  # fmt: skip
+    tables = worker.gdpr.Tables(w.repo._shops, w.repo._charges, ddb.Table("pay-Checkouts"))
+    monkeypatch.setattr(worker, "gdpr_tables", lambda: tables)
+    worker.handler({"Records": [_record(_order_job())]}, CTX)
+    request = {"shop_domain": SHOP, "orders_requested": [1001], "data_request": {"id": 1}}
+    jobs = [
+        {"type": "SHOPIFY_WEBHOOK", "topic": "customers/redact", "shop": SHOP,
+         "payload": json.dumps({"shop_domain": SHOP, "orders_to_redact": [1001]})},
+        {"type": "SHOPIFY_WEBHOOK", "topic": "customers/data_request", "shop": SHOP,
+         "payload": _gdpr_identifiers(json.dumps(request))},  # what the intake queues
+    ]  # fmt: skip
+    capsys.readouterr()
+    out = worker.handler({"Records": [_record(j, str(i)) for i, j in enumerate(jobs)]}, CTX)
+    assert out == {"batchItemFailures": []}
+    emf = [json.loads(line) for line in capsys.readouterr().out.splitlines() if '"_aws"' in line]
+    assert emf and emf[-1]["GdprNeedsHuman"] == [1.0]  # the data request only; the redact needed no human
+    assert w.charge().amount_centavos == 64900  # accounting kept
+
+    shop_redact = {"type": "SHOPIFY_WEBHOOK", "topic": "shop/redact", "shop": SHOP,
+                   "payload": json.dumps({"shop_domain": SHOP})}  # fmt: skip
+    w.repo._shops.update_item(Key={"shop": SHOP}, UpdateExpression="SET #s = :u",
+                              ExpressionAttributeNames={"#s": "status"},
+                              ExpressionAttributeValues={":u": "UNINSTALLED"})  # fmt: skip
+    assert worker.handler({"Records": [_record(shop_redact)]}, CTX) == {"batchItemFailures": []}
+    assert w.repo.head(SHOP, "1001") is None

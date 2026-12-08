@@ -26,6 +26,7 @@ res() {
 DLQ_URL=$(res JobsDlq AWS::SQS::Queue)
 CHARGES=$(res Charges AWS::DynamoDB::GlobalTable)
 SHOPS=$(res Shops AWS::DynamoDB::GlobalTable)
+CHECKOUTS=$(res Checkouts AWS::DynamoDB::GlobalTable)
 ```
 
 Logical ids come from `infra/ar2p_checkout_infra/app_stack.py`, `ucp_api.py` and `app_home.py`. Alarm and log group
@@ -53,6 +54,7 @@ filter on `event` in CloudWatch Logs Insights.
 | `JobsDlqNotEmpty` | A job failed 5 receives on the `jobs` queue and moved to the DLQ (14-day retention) | §1.1 below. Then the Worker log group: `event = "job.failed"` |
 | `ChargeNeedsAttention` | At least one charge entered `NEEDS_ATTENTION` in 5 min (metric `AR2PCheckout/{stage}` `ChargeNeedsAttention`, `service=worker`, emitted by `worker._needs_attention`). Also fires for a charge expired because its shop was uninstalled (`payment.expiry_check`, state `EXPIRED`, error `shop_uninstalled`) | §2 |
 | `SweepFailures` | A 5-min sweep step failed in 15 min (`payment.sweep`). No DLQ: the next tick retries | Worker log group: `event = "sweep.failed"` (has `chargeId`). Repeated failures on one charge: look at that charge (§2.1) |
+| `GdprNeedsHuman` | A compliance job needs a person (`gdpr.py`): a customer data request, an unreadable compliance payload, or a `shop/redact` for a shop that is installed again | §8 |
 | `WorkerErrors` | The worker Lambda itself errored (import, timeout, out of memory). Per-record failures are reported in `batchItemFailures` and don't count here | Worker log group, `level = "ERROR"`; Lambda console metrics for `Duration` near 60 s |
 | `UcpApiErrors` | The UCP Lambda errored (agent path) | UcpApi log group. `event = "ucp.config_invalid"` means the platform allowlist context is bad and every agent route answers 403 (`ucp/api.py`) |
 | `ShopifyWebhooksErrors`, `PeyWebhooksErrors`, `ExtApiErrors`, `AppHomeErrors` | That Lambda errored | Its log group. App home answers 500 without `shopifyClientId` context (`infra/.../app_home.py`) |
@@ -307,3 +309,57 @@ AWS_PROFILE=ar2p AWS_REGION=us-east-2 uv run --all-packages python scripts/metri
 
 Push → paid in minutes instead of seconds means the webhook isn't landing and the expiry check's poll is settling
 charges (check `PeyWebhooksSignatureInvalid`, §1).
+
+## 8. Compliance requests (GDPR)
+
+Shopify's compliance webhooks are applied by the worker (`gdpr.py`,
+[features/gdpr-webhooks.md](../features/gdpr-webhooks.md)). Shopify expects each one done **within 30 days**. The
+`GdprNeedsHuman` alarm means one wasn't finished automatically. Find which (Worker log group):
+
+```
+fields @timestamp, event, shop, topic, webhookId, dataRequestId, orderIds, reason
+| filter event in ["gdpr.data_request", "gdpr.unreadable", "gdpr.shop_redact_skipped"]
+| sort @timestamp desc
+```
+
+The logs hold ids only. Never paste a buyer's email, phone or name into a ticket or a chat; phones are `55XXXXXXXX`.
+
+### 8.1 `gdpr.data_request`: compile the customer's data
+
+The app sends nothing anywhere; the operator gives the merchant what we hold for `orderIds` (Shopify's
+`orders_requested`) at `shop`, then the merchant answers the customer.
+
+1. Charges of each order (GSI `byOrder`, key `{shop}#{orderId}`):
+
+   ```sh
+   aws dynamodb query --table-name "$CHARGES" --index-name byOrder      --key-condition-expression 'orderKey = :k'      --expression-attribute-values '{":k":{"S":"<shop>#<orderId>"}}'      --projection-expression 'chargeId, orderId, amountCentavos, #s, numRef, peyTransactionId, createdAt, requestedAt, paidAt, settledAt, phoneMasked'      --expression-attribute-names '{"#s":"state"}' --output table
+   ```
+
+   `phoneEnc` (if present) is the same phone Shopify holds on the order, KMS-encrypted: say "the phone on the
+   order" instead of decrypting it.
+2. Agent-path checkouts for the shop (GSI `byShop`), keeping those whose `orderId` is in the list:
+
+   ```sh
+   aws dynamodb query --table-name "$CHECKOUTS" --index-name byShop      --key-condition-expression 'shop = :s' --expression-attribute-values '{":s":{"S":"<shop>"}}'      --projection-expression 'checkoutId, orderId, orderName, phoneLast4, createdAt' --output table
+   ```
+
+3. Write it up for the merchant: per order, the charges (amount in MXN = `amountCentavos / 100`, state, dates,
+   `peyTransactionId`) and the masked phone fields. Plus: the app stores no name, email or address; Pey holds the
+   payment itself under the merchant's own Pey account.
+4. Hand it to the merchant through Jose (the agent never sends it: CLAUDE.md "No outbound communication"). Note the
+   `dataRequestId` and the date it was sent.
+
+No orders listed (`orderIds: []`): we hold nothing for that customer; tell the merchant so.
+
+### 8.2 `gdpr.unreadable`
+
+`reason` says what was wrong. The body is gone (the intake keeps ids only), so find the delivery by `webhookId` in the
+app's webhook delivery details in the Shopify Dev Dashboard (exact page not verified yet) and apply it by hand: for a redact, the same
+`REMOVE`/`delete-item` calls `gdpr.py` makes (`phoneEnc`, `phoneMasked` on charges; `phoneLast4`, `orderUrl` on
+checkouts; for `shop/redact` every row of the shop).
+
+### 8.3 `gdpr.shop_redact_skipped`
+
+The shop is `ACTIVE` again (reinstalled after the uninstall that triggered `shop/redact`), so nothing was deleted.
+Check `installedAt` / `uninstalledAt` on the `Shops` row. If the merchant is really using the app again, keep the data
+and note it (Q-GDPR-REINSTALL). If not, delete the shop's rows by hand (§8.2) within the 30 days.

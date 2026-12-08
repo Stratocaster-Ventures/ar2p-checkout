@@ -103,7 +103,7 @@ api_version = "2026-10"
 | `orders/create` | Start a CoDi charge if the order used our manual method |
 | `orders/cancelled` | A `REQUESTED` charge → `SUPERSEDED`, no new request |
 | `app/uninstalled` | Delete tokens and Pey secrets, ignore that shop's webhooks (PR #6); cancel pending charges locally (planned) |
-| `customers/data_request`, `customers/redact`, `shop/redact` | Mandatory compliance topics ([GDPR webhooks](../features/gdpr-webhooks.md)) |
+| `customers/data_request`, `customers/redact`, `shop/redact` | Mandatory compliance topics ([GDPR webhooks](../features/gdpr-webhooks.md)): `shop/redact` deletes the shop's rows, `customers/redact` strips PII from the listed orders' rows, `customers/data_request` is logged and alarmed for a human (S6 PR). Payload fields per "Privacy law compliance", searched for 2026-10 Dec 8 |
 
 Webhook delivery facts (shopify.dev, verified Nov 30; these pages aren't versioned, see Q-SHOP-WEBHOOK-VERSIONING):
 
