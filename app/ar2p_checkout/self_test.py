@@ -272,8 +272,11 @@ def start(shop: str, body: dict[str, Any]) -> tuple[int, dict[str, str]]:
     from ar2p.pey import PeyGuardError
     from ar2p.phone import normalize_phone
 
+    raw = body.get("phone")
     try:
-        phone = normalize_phone(body.get("phone"))  # type: ignore[arg-type]
+        if not isinstance(raw, str):
+            raise TypeError("phone must be a string")
+        phone = normalize_phone(raw)
     except (TypeError, ValueError):
         return 400, {"code": "bad_phone", "message": MSG_BAD_PHONE}
     item = _get(shop)
