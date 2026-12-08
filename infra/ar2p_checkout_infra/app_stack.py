@@ -484,6 +484,7 @@ class CheckoutAppStack(cdk.Stack):
         worker_env = {
             "CHARGES_TABLE": self.charges.table_name,
             "SHOPS_TABLE": self.shops.table_name,
+            "CHECKOUTS_TABLE": self.checkouts.table_name,  # compliance redacts (gdpr.py)
             # shop_tokens.access_token(): refreshes the 1-hour Admin token (#6) and stores the rotation.
             "SHOPS_TABLE_NAME": self.shops.table_name,
             "SECRETS_KEY_ID": self.secrets_key.key_arn,
@@ -525,8 +526,14 @@ class CheckoutAppStack(cdk.Stack):
             "dynamodb:PutItem",
             "dynamodb:UpdateItem",
             "dynamodb:Query",
+            # shop/redact: a filtered Scan (no by-shop index on Charges) and one DeleteItem per row
+            "dynamodb:Scan",
+            "dynamodb:DeleteItem",
         )
-        self.shops.grant(worker_fn, "dynamodb:GetItem", "dynamodb:UpdateItem")  # numRefSeq, token refresh
+        # numRefSeq, token refresh; DeleteItem: shop/redact
+        self.shops.grant(worker_fn, "dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem")
+        # Compliance only: find a shop's checkouts (GSI byShop), strip PII (UpdateItem), delete (shop/redact).
+        self.checkouts.grant(worker_fn, "dynamodb:Query", "dynamodb:UpdateItem", "dynamodb:DeleteItem")
         client_secret.grant_read(worker_fn)  # the refresh grant is signed with the app's client secret
 
         pey_fn = lambda_.Function(
@@ -604,6 +611,22 @@ class CheckoutAppStack(cdk.Stack):
                 dimensions_map={"service": "worker"},
                 statistic="Sum",
                 period=cdk.Duration.minutes(15),
+            ),
+            threshold=0,
+            comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+            evaluation_periods=1,
+            treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
+        ).add_alarm_action(alert_action)
+        # A compliance job a human must finish: a customer data request, or one we couldn't apply (gdpr.py).
+        cloudwatch.Alarm(
+            self,
+            "GdprNeedsHuman",
+            metric=cloudwatch.Metric(
+                namespace=f"AR2PCheckout/{stage}",
+                metric_name="GdprNeedsHuman",
+                dimensions_map={"service": "worker"},
+                statistic="Sum",
+                period=cdk.Duration.minutes(5),
             ),
             threshold=0,
             comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,

@@ -23,7 +23,7 @@ from pydantic import SecretStr
 
 from ar2p.pey import PeyClient
 from ar2p.pey.client import LIVE_BASE_URL
-from ar2p_checkout import payment, pey_setup, shop_tokens
+from ar2p_checkout import gdpr, payment, pey_setup, shop_tokens
 from ar2p_checkout.charges import Charge, ChargeRepository
 from ar2p_checkout.charges.fsm import EXPIRY_GRACE
 from ar2p_checkout.shopify_admin import ShopifyAdmin
@@ -111,11 +111,21 @@ def deps() -> payment.Deps:
     )
 
 
+@cache
+def gdpr_tables() -> gdpr.Tables:
+    return gdpr.Tables.from_env(boto3.resource("dynamodb", config=_AWS_CONFIG))
+
+
 def dispatch(deps: payment.Deps, msg: dict[str, Any]) -> None:
     kind = msg.get("type")
     if kind == "SHOPIFY_WEBHOOK":
+        if msg.get("topic") in gdpr.TOPICS:
+            if gdpr.handle(gdpr_tables(), msg):
+                # Alarmed (GdprNeedsHuman): a data request to compile, or a request we couldn't apply.
+                metrics.add_metric(name="GdprNeedsHuman", unit=MetricUnit.Count, value=1)
+            return
         if msg.get("topic") != "orders/create":
-            return  # orders/cancelled, app/uninstalled and GDPR land with their own features
+            return  # orders/cancelled and app/uninstalled land with their own features
         order = json.loads(msg["payload"]) if msg.get("payload") else None
         if not isinstance(order, dict) or "id" not in order:
             logger.error("orders/create without an order id", extra={"event": "order.unreadable"})

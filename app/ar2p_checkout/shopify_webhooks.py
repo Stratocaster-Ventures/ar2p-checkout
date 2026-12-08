@@ -31,7 +31,7 @@ TOPICS = frozenset(
         "orders/create",
         "orders/cancelled",
         "app/uninstalled",
-        # Mandatory compliance (GDPR) topics: acknowledged and queued; the worker handles them later.
+        # Mandatory compliance (GDPR) topics: acknowledged and queued; the worker applies them (gdpr.py).
         "customers/data_request",
         "customers/redact",
         "shop/redact",

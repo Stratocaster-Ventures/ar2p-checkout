@@ -84,7 +84,8 @@ Never the full phone or the key.
 - [ ] Structured JSON logs with PII redaction; retention 14 days.
 - [ ] API Gateway throttling on public endpoints.
 - [ ] IAM least privilege; reserved concurrency on the webhook Lambda.
-- [ ] GDPR webhooks implemented; expiring offline tokens with refresh; minimal scopes.
+- [ ] GDPR webhooks implemented (S6 PR: worker redacts; data requests compiled by hand, runbook §8); expiring
+      offline tokens with refresh; minimal scopes.
 - [ ] Privacy notice published and linked from the admin.
 - [ ] Real amounts only for shops with a verified $0.01 self-test.
 - [ ] Runbook ([runbook.md](runbook.md)): key rotation, disable switch (per shop and global), refund via bank app,

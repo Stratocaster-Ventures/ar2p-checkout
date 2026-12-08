@@ -228,8 +228,8 @@ def test_alarms_notify_alerts_topic(dev: Template, prod: Template) -> None:
         (topic,) = template.find_resources("AWS::SNS::Topic")
         template.resource_count_is("AWS::SNS::Subscription", 0)  # Jose subscribes after deploy
         alarms = template.find_resources("AWS::CloudWatch::Alarm").values()
-        # DLQ, ChargeNeedsAttention, sweeps, errors on 6 functions, 2 x (enqueue failed, signature burst)
-        assert len(alarms) == 13
+        # DLQ, ChargeNeedsAttention, sweeps, GdprNeedsHuman, errors on 6 functions, 2 x (enqueue, signature)
+        assert len(alarms) == 14
         for alarm in alarms:
             assert alarm["Properties"]["AlarmActions"] == [{"Ref": topic}]
     dev.has_resource_properties(
@@ -531,3 +531,35 @@ def test_stack_is_tagged_with_both_deployed_commits() -> None:
         tags = [tag for replica in table["Properties"]["Replicas"] for tag in replica.get("Tags", [])]
         assert {"Key": "commit", "Value": "abc123"} in tags
         assert {"Key": "ar2pCommit", "Value": "def456"} in tags
+
+
+def test_worker_dynamodb_actions_per_table_are_least_privilege(dev: Template) -> None:
+    """Compliance webhooks (gdpr.py) add Scan/DeleteItem on Charges, DeleteItem on Shops, and only
+    Query/UpdateItem/DeleteItem on Checkouts. Never on Events, never a wildcard."""
+    role = _role_logical_id(dev, "WorkerServiceRole")
+    tables = {
+        name: lid
+        for lid in dev.find_resources("AWS::DynamoDB::GlobalTable")
+        for name in ("Charges", "Shops", "Checkouts", "Events")
+        if lid.startswith(name)
+    }
+    per_table: dict[str, set[str]] = {}
+    for p in dev.find_resources("AWS::IAM::Policy").values():
+        if {"Ref": role} not in p["Properties"]["Roles"]:
+            continue
+        for stmt in p["Properties"]["PolicyDocument"]["Statement"]:
+            dynamo = {a for a in _as_list(stmt["Action"]) if a.startswith("dynamodb:")}
+            for name, lid in tables.items():
+                if dynamo and lid in json.dumps(stmt["Resource"]):
+                    per_table.setdefault(name, set()).update(dynamo)
+    assert per_table == {
+        "Charges": {"dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query",
+                    "dynamodb:Scan", "dynamodb:DeleteItem"},
+        "Shops": {"dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"},
+        "Checkouts": {"dynamodb:Query", "dynamodb:UpdateItem", "dynamodb:DeleteItem"},
+    }  # fmt: skip
+    dev.has_resource_properties(
+        "AWS::CloudWatch::Alarm",
+        {"MetricName": "GdprNeedsHuman", "Namespace": "AR2PCheckout/dev", "Threshold": 0,
+         "Dimensions": [{"Name": "service", "Value": "worker"}]},
+    )  # fmt: skip

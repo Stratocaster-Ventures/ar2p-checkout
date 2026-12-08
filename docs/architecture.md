@@ -64,7 +64,7 @@ flowchart LR
 | Pey webhooks | Lambda (Py) | `POST /pey/webhooks/{shopKey}`: verify the Standard Webhooks signature with that shop's secret, dedupe by `webhook-id`, enqueue | PR #7 |
 | Extension API | Lambda (Py) | Thank-you block calls: status, confirm phone + send, resend, QR. Verifies the extension session token | planned |
 | UCP business API | Lambda (Py) | Per-shop profile, `catalog/search`, `checkout-sessions` create/get/update/complete/cancel | PR #8 (no cancel yet) |
-| Worker | Lambda (Py) on SQS | All side effects: Pey calls, Shopify mutations, scheduler create/delete, state transitions | PR #7 (FSM + repository in PR #3) |
+| Worker | Lambda (Py) on SQS | All side effects: Pey calls, Shopify mutations, scheduler create/delete, state transitions; compliance (GDPR) redacts | PR #7 (FSM + repository in PR #3); GDPR in the S6 PR |
 | Expiry scheduler | EventBridge Scheduler (one-time) + 5-min sweeper schedule | Poll Pey when a push expires (Pey sends no expiry event) | sweeper schedule in PR #4; one-time timers and the sweep job in PR #7 |
 
 The checkout UI extension is the only part not deployed by CDK: Shopify builds and hosts it (`shopify app deploy`).
@@ -152,6 +152,22 @@ with the `dev.ar2p.codi_approval` await-approval action. Pey's payment then sett
 ([ADR 009](adr/009-agent-orders-complete-with-receipt-terms.md)). Details and the draft-order mutations:
 [reference/shopify.md §5](reference/shopify.md#5-draft-orders-agent-path). Feature doc:
 [features/ucp-business-endpoint.md](features/ucp-business-endpoint.md) (PR #8).
+
+### 4.3 Compliance webhooks (GDPR)
+
+`customers/data_request`, `customers/redact` and `shop/redact` are queued by the intake with ids only, then the worker
+runs `gdpr.handle` ([features/gdpr-webhooks.md](features/gdpr-webhooks.md),
+[ADR 012](adr/012-compliance-jobs-drop-unreadable-and-alarm.md)):
+
+- `shop/redact` deletes the shop's `Shops` row (last, and only if not `ACTIVE`), its `Charges` items (charges and
+  order heads, a filtered Scan) and its `Checkouts` (GSI `byShop`).
+- `customers/redact` removes `phoneEnc`/`phoneMasked` from the listed orders' charges (GSI `byOrder`) and
+  `phoneLast4`/`orderUrl` from their checkouts; ids, amounts and states stay.
+- `customers/data_request` changes nothing: an error log with ids and the `GdprNeedsHuman` metric; the operator
+  compiles it ([runbook §8](reference/runbook.md#8-compliance-requests-gdpr)).
+- Unreadable payloads and a `shop/redact` of a reinstalled shop: `GdprNeedsHuman`, no retry. DynamoDB errors retry.
+- Worker DynamoDB grants for this: Charges `Scan` + `DeleteItem`, Shops `DeleteItem`, Checkouts `Query` +
+  `UpdateItem` + `DeleteItem` (`test_worker_dynamodb_actions_per_table_are_least_privilege`).
 
 ## 5. Charge state machine
 
@@ -288,6 +304,7 @@ All four tables exist in CDK as of PR #4 (`Events` since PR #1). Prod: PITR on a
   | `ChargeNeedsAttention` Sum over 5 min > 0 → alerts | PR #4 |
   | Worker errors > 0 in 5 min | PR #7 |
   | `SweepFailures` (worker) > 0 in 15 min | PR #7 |
+  | `GdprNeedsHuman` (worker) > 0 in 5 min: a data request to compile, or a compliance job not applied | S6 PR |
   | UCP API errors > 0 in 5 min | UCP PR |
   | `ShopifyWebhooks`, `PeyWebhooks`, `ExtApi`, `AppHome` errors > 0 in 5 min | ops-guards PR |
   | `webhook.signature_invalid` log events > 5 in 5 min, per webhook Lambda (metric filter, `AR2PCheckout/{stage}`) | ops-guards PR |
