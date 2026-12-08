@@ -1,0 +1,15 @@
+# Thank-you block: the live state of the order's CoDi request (docs/features/thank-you-extension.md).
+api_version = "2026-10"
+
+[[extensions]]
+name = "CoDi: estado del pago"
+handle = "thank-you-codi"
+type = "ui_extension"
+
+[[extensions.targeting]]
+target = "purchase.thank-you.block.render"
+module = "./src/ThankYou.jsx"
+
+[extensions.capabilities]
+# Reads GET /ext/charges on our API. Publishing needs the network access request approved (Dev Dashboard).
+network_access = true

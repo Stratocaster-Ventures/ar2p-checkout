@@ -474,3 +474,22 @@ def test_a_pey_double_must_be_https_and_never_live_pey(url: str) -> None:
 def test_prod_refuses_to_synth_without_its_deploy_config(missing: str) -> None:
     with pytest.raises(ValueError, match=missing):
         synth("prod", **{missing: ""})
+
+
+def test_ext_api_is_read_only_and_routed(dev: Template) -> None:
+    """The Thank-you block's backend can read a charge and the app secret, and nothing else."""
+    (fn_id,) = [
+        k for k, f in dev.find_resources("AWS::Lambda::Function").items()
+        if f["Properties"].get("Handler") == "ar2p_checkout.ext_api.handler"
+    ]  # fmt: skip
+    role = dev.find_resources("AWS::Lambda::Function")[fn_id]["Properties"]["Role"]["Fn::GetAtt"][0]
+    actions: set[str] = set()
+    for p in dev.find_resources("AWS::IAM::Policy").values():
+        if {"Ref": role} in p["Properties"]["Roles"]:
+            for st in p["Properties"]["PolicyDocument"]["Statement"]:
+                acts = st["Action"]
+                actions |= {acts} if isinstance(acts, str) else set(acts)
+    dynamo = {a for a in actions if a.startswith("dynamodb:")}
+    assert dynamo == {"dynamodb:GetItem"}, dynamo
+    routes = {r["Properties"]["RouteKey"] for r in dev.find_resources("AWS::ApiGatewayV2::Route").values()}
+    assert {"GET /ext/charges", "OPTIONS /ext/charges"} <= routes
