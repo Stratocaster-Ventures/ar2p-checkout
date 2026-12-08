@@ -87,5 +87,6 @@ Never the full phone or the key.
 - [ ] GDPR webhooks implemented; expiring offline tokens with refresh; minimal scopes.
 - [ ] Privacy notice published and linked from the admin.
 - [ ] Real amounts only for shops with a verified $0.01 self-test.
-- [ ] Runbook (`docs/runbook.md`, not written yet): key rotation, disable switch (per shop and global), refund via
-      bank app, disputes.
+- [ ] Runbook ([runbook.md](runbook.md)): key rotation, disable switch (per shop and global), refund via bank app,
+      disputes. Written; stays open until a global disable switch (Q-KILL-SWITCH) and a refund record (Q-REFUND-RECORD)
+      exist.
