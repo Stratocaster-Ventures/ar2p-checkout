@@ -23,7 +23,6 @@ def test_an_uncertain_push_during_complete_is_flushed_under_service_worker(
 ) -> None:
     # The namespace is read from the Lambda's env at import; tests import before setting it.
     monkeypatch.setattr(worker.metrics.provider, "namespace", "AR2PCheckout/test")
-    monkeypatch.setenv("POWERTOOLS_SERVICE_NAME", "ucp-api")  # the UCP Lambda's own service name
     charge = Charge.__new__(Charge)
     object.__setattr__(charge, "charge_id", "c1")
     object.__setattr__(charge, "shop", "demo.myshopify.com")

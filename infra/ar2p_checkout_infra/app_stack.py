@@ -305,7 +305,7 @@ class CheckoutAppStack(cdk.Stack):
             memory_size=256,
             timeout=cdk.Duration.seconds(5),  # Shopify gives the whole request 5 s
             # No reserved concurrency: the account's whole quota is 10 and AWS refuses a reservation that
-            # leaves fewer than 10 unreserved, so prod's deploy failed. Restore after a quota raise (C5).
+            # leaves fewer than 10 unreserved, so prod's deploy failed. Restore after a quota raise (C14).
             environment={
                 "EVENTS_TABLE_NAME": events.table_name,
                 "JOBS_QUEUE_URL": jobs.queue_url,

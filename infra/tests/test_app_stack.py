@@ -468,7 +468,9 @@ def test_a_pey_double_must_be_https_and_never_live_pey(url: str) -> None:
         synth("dev", pey_base_url=url)
 
 
-@pytest.mark.parametrize("missing", ["shopifyClientId", "ucp_platform_profile", "ucp_platform_issuer"])
+@pytest.mark.parametrize(
+    "missing", ["shopifyClientId", "ucp_platform_profile", "ucp_platform_issuer", "ucp_platform_jwks"]
+)
 def test_prod_refuses_to_synth_without_its_deploy_config(missing: str) -> None:
     with pytest.raises(ValueError, match=missing):
         synth("prod", **{missing: ""})
