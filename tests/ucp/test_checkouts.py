@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from decimal import Decimal
 from typing import Any
 
@@ -394,3 +395,21 @@ def test_region_code_or_name_reaches_shopify(world: World, region: str, expected
     checkouts.create(world.ctx, body)
     sent = world.shopify.draft_inputs[0]["shippingAddress"]
     assert {k: v for k, v in sent.items() if k.startswith("province")} == expected
+
+
+# ---- self-test gate (US-05) --------------------------------------------------------------------------------
+
+
+def test_prod_refuses_before_completing_until_the_self_test_passes(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STAGE", "prod")
+    co = create(world)
+    out = complete(world, co)
+    assert out["messages"][0]["code"] == "store_not_configured"
+    assert out["messages"][0]["severity"] == "unrecoverable"
+    assert not world.pey.pushes and world.shopify.calls["DraftComplete"] == 0  # no order, no push
+    assert_checkout(out)
+
+    world.ctx.shop = dataclasses.replace(world.ctx.shop, self_test_passed=True)
+    assert complete(world, co)["status"] == "complete_in_progress" and len(world.pey.pushes) == 1

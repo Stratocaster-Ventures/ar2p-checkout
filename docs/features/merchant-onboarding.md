@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Install by token exchange, app home skeleton, token refresh and `app/uninstalled`: shipped (PR #6, 2026-12-01). *Conecta pey* (wizard steps 1–2: Pey key + webhook secret): in PR (feat/pey-key-setup). Wizard steps 3–6, progress bar, Cobros, Requieren atención and Ajustes pages: planned. |
-| **Code** | `app/ar2p_checkout/app_home.py` (`GET /app*`, `POST /app/api/pey`, `GET /auth/patch-id-token`), `app/ar2p_checkout/pey_setup.py` (validate, live key check, encrypted save), `app/ar2p_checkout/shop_tokens.py` (install, refresh, uninstall writes), `app/ar2p_checkout/shopify_webhooks.py` (`app/uninstalled`); spike [S02](../spikes/S02-install-token-exchange.md); other pages planned |
+| **Status** | Install by token exchange, app home skeleton, token refresh and `app/uninstalled`: shipped (PR #6, 2026-12-01). *Conecta pey* (wizard steps 1–2: Pey key + webhook secret): in PR (feat/pey-key-setup). *Prueba de $0.01* (step 5: `GET`/`POST /app/api/self-test`, prod gate on real amounts): in PR (feat/self-test). Wizard steps 3, 4, 6, progress bar, Cobros, Requieren atención and Ajustes pages: planned. |
+| **Code** | `app/ar2p_checkout/app_home.py` (`GET /app*`, `POST /app/api/pey`, `GET /auth/patch-id-token`), `app/ar2p_checkout/pey_setup.py` (validate, live key check, encrypted save), `app/ar2p_checkout/self_test.py` (step 5; gate in `payment.self_test_blocks`), `app/ar2p_checkout/shop_tokens.py` (install, refresh, uninstall writes), `app/ar2p_checkout/shopify_webhooks.py` (`app/uninstalled`); spike [S02](../spikes/S02-install-token-exchange.md); other pages planned |
 | **Related** | [reference/shopify.md §1, §3, §8, §9](../reference/shopify.md); [ADR 002](../adr/002-each-merchant-uses-its-own-pey-key.md); US-01 to US-06, US-30; Q-SHOP-MANUAL, Q-PCD, Q-ALLOWLIST, Q-SHOP-MULTIAPP-HMAC, Q-UNINSTALL-SKEW, Q-CLIENT-ID-CONFIG, Q-EXCHANGE-429, Q-REFRESH-ROTATION, Q-PEY-KEY-FORMAT, Q-PEY-NOT-CONFIGURED-RESEND; [ADR 010](../adr/010-live-pey-outside-prod-by-opt-in.md) |
 
 The merchant installs the app from a custom install link, connects their own Pey key, sets up the manual payment
@@ -58,7 +58,8 @@ ship as one *Conecta pey* section on the app home (in PR):
   that never installed gets no row): `peyApiKey`† and/or `peyWebhookSecret`† (KMS `Encrypt`, context
   `{shop, attr}`, `shop_tokens.encrypt`), and with a key `peyKeyLast4`, `peyKeyVerified`; always
   `peyConfiguredAt` (ISO). Saving again overwrites (last write wins); saving only the secret keeps the stored key.
-  The app-home role may `Encrypt` the Pey attributes but never `Decrypt` them.
+  The app-home role may `Encrypt` the Pey attributes; it may `Decrypt` only `peyApiKey` (for the $0.01
+  self-test, step 5), never `peyWebhookSecret`.
 - **Response and page.** 200 `{keyStatus, secretStatus}`: the copy strings below, never a secret. The page shows the
   same strings on load. Logs: `shop.pey_configured` (booleans only) or `shop.pey_setup_refused` (a code).
 
@@ -69,9 +70,9 @@ normally; the `FAILED` charge stays `FAILED` and the merchant charges that order
 3. *Método de pago manual*: instructions with the exact name and a "Ya lo creé" checkbox. The first real order
    confirms it.
 4. *Bloque en la página de agradecimiento*: link to the checkout editor.
-5. *Prueba de $0.01*: the merchant enters **their own** phone; we send $0.01 with their key, wait for the webhook,
-   and show ✓ with the seconds it took. Catches `INVALID_STATE` (CoDi not enabled) before go-live. Real amounts are
-   allowed only after this passes.
+5. *Prueba de $0.01* (in PR, see the section below): the merchant enters **their own** phone; we send $0.01 with
+   their key, poll Pey until it's paid, and show ✓ with the seconds it took. Catches `INVALID_STATE` (CoDi not
+   enabled) before go-live. In prod, real amounts are allowed only after this passes.
 6. *Ventas con agentes* (optional): a toggle, the flat shipping price, and the UCP endpoint and handler id shown
    read-only.
 
@@ -105,7 +106,7 @@ planned.
 | Shop `UNINSTALLED` or never installed | 409 "Abre la app de nuevo…"; no write, no row created |
 | `id_token` in the query instead of a bearer header | 405, nothing saved (a link alone can't write) |
 | CoDi order before any key | Charge `FAILED` (`pey_not_configured`), no retry storm; later orders work, that one stays `FAILED` |
-| Self-test push never paid | Step 5 stays incomplete; real amounts stay blocked |
+| Self-test push never paid | `EXPIRED` after 390 s; in prod real amounts stay blocked (see *Prueba de $0.01*) |
 | Merchant names the manual method differently | Orders aren't detected until `manualMethodName` matches |
 | Store outside Jose's org | Needs the IP allowlist (Q-ALLOWLIST) and protected customer data approval (Q-PCD) |
 | Token expired | Refresh with `refresh_token_exchanged_access_token` before the call |
@@ -140,8 +141,113 @@ planned.
 | AC19 | a saved key and secret | `GET /app` | the page shows the webhook URL with `shopKey`, "••••{last4}" and "Secreto guardado", never a secret |
 | AC20 | no `peyApiKey` on the shop | a CoDi `orders/create` job (any number of deliveries) | one transition to `FAILED` (`pey_not_configured`), no push, the job succeeds (no retry) |
 | AC21 | AC20 happened, then a key is saved | a new CoDi order | pushed normally; the earlier charge stays `FAILED` |
-| AC22 | — | `cdk synth` | the app-home role may `kms:Encrypt` `peyApiKey`/`peyWebhookSecret` but has no `kms:Decrypt` for them; route `POST /app/api/pey` exists |
+| AC22 | — | `cdk synth` | the app-home role may `kms:Encrypt` `peyApiKey`/`peyWebhookSecret` and has no `kms:Decrypt` for `peyWebhookSecret` (`peyApiKey` since the self-test, AC37); route `POST /app/api/pey` exists |
 | AC23 | `-c peyLive=true` on dev without `codiTestPhone` | `cdk synth` | fails; with a phone, worker and app home get `PEY_LIVE=1` + `CODI_TEST_PHONE`, the 0.01 MXN cap stays; prod ignores `peyLive` (ADR 010) |
+
+## *Prueba de $0.01* (step 5, US-05)
+
+**User story.** As a merchant, I send myself a $0.01 CoDi request with my own Pey key before real sales, so a key
+without CoDi (or a wrong setup) fails on me, not on a buyer.
+
+**Routes** (app home, authenticated exactly like `POST /app/api/pey`: bearer ID token, same claim checks; a request
+without the bearer header → 405):
+
+- `POST /app/api/self-test` `{phone}` starts one. Order of checks: phone normalizes to 10 digits (else 400); first
+  resolve any pending test (as `GET`); shop `ACTIVE` with a saved `peyApiKey` (else 409); a test still in flight →
+  200 with its pending status and **no new push**; build the shop's client with `worker.pey_client(shop)` (so the
+  dev simulator, the `peyLive` opt-in, the 0.01 MXN cap and the allowed-phone guard apply unchanged; a guard
+  refusal → 409); claim the slot with **one conditional `UpdateItem`** (below); then `POST /codi/pn` for
+  `0.01`, concept `Prueba AR2P`, `numRef` from `Shops.numRefSeq` (same counter as charges, bumped in the claim),
+  expiration 360 s, `metadata {chargeId: selftest_<hex>, shop, ref: "selftest"}`.
+- `GET /app/api/self-test` reports the status. While `PENDING` with a transaction id, it polls Pey with
+  `GET /transaction/{id}` (a read; no webhook path for the self-test): `PAID` for 0.01 → `PASSED`. Past the
+  deadline (start + 360 s + 30 s) still unpaid → `EXPIRED`. The page polls every 3 s while pending.
+
+**The claim** (`Shops` row, conditional on `status = ACTIVE`, `peyApiKey` present, no `PENDING` test before its
+deadline, and ≤ 5 starts in the Mexico City (UTC−6) day): sets `selfTestId`, `selfTestStatus = PENDING`,
+`selfTestStartedAt`, `selfTestDeadline` (epoch s), `selfTestDay`, `selfTestStarts`; removes the previous
+`selfTestTxnId`, `selfTestError`, `selfTestSecondsToPaid`; `ADD numRefSeq 1`. Two concurrent clicks: one wins, the
+other sees the pending test. A sixth start that day → 429. Failed and expired attempts count.
+
+**Outcomes of the push.** Accepted → `selfTestTxnId` stored (conditional on the same `selfTestId`). Pey
+`INVALID_STATE` → `FAILED` (`INVALID_STATE`). Pey 401/403 → `FAILED` (`key_rejected`). Retryable (429/503 after
+the client's own retries) → `FAILED` (`pey_unavailable`; Pey rejected it, nothing was sent). Other Pey 4xx →
+`FAILED` (`push_refused`). **Outcome unknown** (`PeyOutcomeUnknown`, ADR 005) → stays `PENDING` without a
+transaction id: never resent; at the deadline it becomes `EXPIRED` and the merchant may start a new one (a push
+that did go out is a $0.01 request to their own phone, paid into their own account).
+
+**Passing** (`PENDING` → `PASSED`, conditional on `selfTestId` + `PENDING`, so two polls write once): sets
+`selfTestPassedAt` (epoch s) and `selfTestSecondsToPaid` (our clock: start → the poll that saw `PAID`, so up to
+3 s late; Pey's `datePaid` unit is undocumented). Re-running after a pass is allowed and never clears
+`selfTestPassedAt`. Saving a **new** Pey key removes `selfTestPassedAt`: the pass proves that key.
+
+**Never stored:** the phone (not even encrypted). Logs carry `mask_phone()` only: `shop.self_test_started`,
+`shop.self_test_passed`, `shop.self_test_failed`, `shop.self_test_expired`, `shop.self_test_uncertain`.
+
+**The gate** (`payment.self_test_blocks`): **only when `STAGE == "prod"`**, a shop without `selfTestPassedAt`
+can't be charged more than 0.01 MXN. Shopify path: `push_charge` moves the charge `CREATED → FAILED` with error
+`self_test_required` before any client is built or any push intent claimed. UCP path: `complete` refuses with
+`store_not_configured` (unrecoverable) before the draft is completed, so no order and no push. Outside prod there
+is no gate: the client is capped at 0.01 MXN (`peyLive`, ADR 010) or talks to a Pey double that moves no money
+(ADR 011).
+
+**Pey's webhook for the self-test payment** arrives at `/pey/webhooks/{shopKey}` like any other: a
+`selftest_…` `chargeId` is answered 200 and not queued (it matches no charge; queueing it would retry into the DLQ).
+
+### Acceptance criteria (self-test)
+
+| # | Given | When | Then |
+|---|-------|------|------|
+| AC24 | an `ACTIVE` shop with a key, a valid bearer token, phone `0000000000` | `POST /app/api/self-test` | one `POST /codi/pn` for `0.01` with the shop's client; the row is `PENDING` with `selfTestTxnId`; 200 "Revisa tu celular y aprueba el cobro"; the phone is nowhere in the row or the logs (masked only) |
+| AC25 | AC24 | `POST` again (double click), or two in a row | no second push; 200 pending |
+| AC26 | a pending test that Pey reports `PAID` | `GET` twice | one `PENDING → PASSED` write; `selfTestPassedAt`, `selfTestSecondsToPaid`; "✓ Prueba completada en N s" |
+| AC27 | Pey answers `INVALID_STATE` | `POST` | `FAILED`; "Tu cuenta CoDi aún no está activa en pey…"; Pey's message never shown |
+| AC28 | the push outcome is unknown | `POST`, then `GET` | stays `PENDING`, one push, no resend; past the deadline `GET` → `EXPIRED`, and a new `POST` may start |
+| AC29 | 5 starts today | a 6th `POST` | 429, no push |
+| AC30 | a bad phone, no key, or an inactive shop | `POST` | 400 / 409 / 409, no push, no write |
+| AC31 | a bad ID token, or no bearer header | `POST`/`GET` | 401 / 405 |
+| AC32 | `STAGE=prod`, no `selfTestPassedAt`, an order > 0.01 MXN | `orders/create` job (any deliveries) | `FAILED (self_test_required)`, no push intent, no Pey call; with a pass, or for 0.01, it pushes |
+| AC33 | `STAGE=prod`, no pass | UCP `complete` | `store_not_configured`, draft not completed, no push |
+| AC34 | `STAGE≠prod`, no pass | an order | pushes as before (no gate) |
+| AC35 | a pass, then a new key saved | — | `selfTestPassedAt` removed (gate closed again in prod) |
+| AC36 | Pey's webhook for a `selftest_…` charge | `POST /pey/webhooks/{shopKey}` | 200, nothing queued |
+| AC37 | — | `cdk synth` | app home may `kms:Decrypt` `peyApiKey` (still never `peyWebhookSecret`); routes `GET`/`POST /app/api/self-test`; same Pey env as the worker |
+
+### Edge cases (self-test)
+
+| Case | What happens |
+|------|--------------|
+| Double click / two tabs | The conditional claim lets one push; the other gets the pending status |
+| Merchant never approves | `EXPIRED` after 390 s; they can send another (cap 5 per day) |
+| Pey times out on the push | `PENDING` with no transaction id until the deadline, then `EXPIRED`; never resent (ADR 005) |
+| Poll fails (Pey down) | Stays `PENDING`; the next poll retries; past the deadline the next successful poll decides |
+| Paid after the deadline | If a poll sees `PAID` before marking `EXPIRED`, it passes; once `EXPIRED`, a late payment is ignored (it's $0.01 to themselves) |
+| Phone not 10 digits | 400 "Escribe tu celular de 10 dígitos." |
+| Dev without `peyLive` or a Pey double | The client's live guard refuses → 409 "La prueba no está disponible en este entorno." |
+| Dev with `peyLive` and a phone other than `CODI_TEST_PHONE` | The client's phone guard refuses → `FAILED` "Ese número no puede recibir la prueba en este entorno." |
+| New key after passing | Pass cleared; run the test again |
+
+### Copy (self-test, exact strings)
+
+| Where | Text |
+|-------|------|
+| Section heading | Prueba de $0.01 |
+| Step text | Paso 5. Escribe tu celular y te enviaremos un cobro de $0.01 con tu propia llave de pey. Apruébalo en tu app bancaria. Las ventas reales se activan cuando la prueba se completa. |
+| Phone field | Tu celular (10 dígitos) |
+| Button | Enviar prueba de $0.01 |
+| Pending | Revisa tu celular y aprueba el cobro |
+| Passed | ✓ Prueba completada en {n} s |
+| Expired | La prueba venció sin aprobarse. Envía otra. |
+| Failed: `INVALID_STATE` | Tu cuenta CoDi aún no está activa en pey. Actívala en portal.pey.mx y vuelve a intentar. |
+| Failed: key rejected | pey rechazó la llave. Revisa que esté activa y cópiala de nuevo. |
+| Failed: Pey unavailable | No pudimos enviar la prueba: pey no respondió. Intenta de nuevo en unos minutos. |
+| Failed: guard (non-prod phone) | Ese número no puede recibir la prueba en este entorno. |
+| Failed: other | pey no aceptó la prueba. Revisa tu número e intenta de nuevo. |
+| Error: bad phone | Escribe tu celular de 10 dígitos. |
+| Error: no key | Primero guarda tu llave de API de pey (paso 1). |
+| Error: daily cap | Ya enviaste 5 pruebas hoy. Intenta de nuevo mañana. |
+| Error: not available here | La prueba no está disponible en este entorno. |
+| Error: network / unknown | No pudimos enviar la prueba. Intenta de nuevo. |
 
 ## Copy (exact strings)
 
@@ -187,5 +293,21 @@ planned.
   `POST /app/api/pey`; `peyLive` off by default and on prod, env on worker + app home when on, synth fails without
   `codiTestPhone` or with `pey_base_url` (ADR 010). `tests/payment/test_worker.py`: a dev client with `PEY_LIVE=1`
   still refuses 0.02 MXN and any phone but `CODI_TEST_PHONE`.
-- Planned: self-test flow against the Pey simulator; pending charges on
-  uninstall (E10). UI copy checked against this doc.
+- `tests/test_self_test.py` (moto DynamoDB/KMS/Secrets Manager, respx against `https://pey.test`, the real
+  `worker.pey_client`): one 0.01 push with concept `Prueba AR2P` and a `selftest_` chargeId, the phone nowhere in
+  the row; double click and racing claims → one push; `PAID` polled twice → one `PASSED` write; `PAID` for
+  another amount isn't a pass; `INVALID_STATE` / 401 / other 4xx → our Spanish copy, never Pey's; outcome unknown
+  → stays pending, never resent, expires at the deadline and a new one may start; unpaid past the deadline →
+  `EXPIRED` after one last poll; a failed poll stays pending; 6th start of the day → 429, yesterday's count
+  resets; 6 bad phones → 400 and nothing written; no key / uninstalled → 409; dev without a double or opt-in →
+  409 by the client's guard; a phone other than `CODI_TEST_PHONE` outside prod → refused before sending; prod
+  sends the shop's own decrypted key; 9 bad ID tokens → 401; a query `id_token` can't start or poll (405); a new
+  key clears the pass, a secret-only save keeps it; the page shows step 5 and the stored status; logs mask the
+  phone.
+- `tests/payment/test_payment.py`: prod without a pass → `FAILED (self_test_required)` once across
+  redeliveries, no push intent, and a new order pushes after a pass; prod allows 0.01 without a pass; no gate on
+  dev or without `STAGE`. `tests/ucp/test_checkouts.py`: prod without a pass → `store_not_configured`, no draft
+  completion, no push; with a pass it pushes. `tests/payment/test_pey_webhooks.py`: a `selftest_` payment is
+  acked and not queued. `infra/tests/test_app_stack.py`: app home may Decrypt `peyApiKey` (never
+  `peyWebhookSecret`), the self-test routes, timeout 25 s, the worker's Pey env (cap, double, opt-in).
+- Planned: pending charges on uninstall (E10). UI copy checked against this doc.

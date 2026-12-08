@@ -375,7 +375,10 @@ class CheckoutAppStack(cdk.Stack):
             shops=self.shops,
             secrets_key=self.secrets_key,
             client_secret=client_secret,
-            extra_env=pey_live_env(self.node, stage),
+            # The same Pey env as the worker: the $0.01 self-test sends with `worker.pey_client` (US-05).
+            extra_env=({} if prod else {"PEY_MAX_LIVE_AMOUNT": "0.01"})
+            | pey_live_env(self.node, stage)
+            | pey_double_env(self.node, stage),
         )
 
         worker_env = self._checkout_payment(

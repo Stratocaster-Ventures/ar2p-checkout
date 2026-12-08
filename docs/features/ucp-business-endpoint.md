@@ -47,6 +47,9 @@ token (uninstalled mid-request, dead refresh token) answers 404; a failed refres
 - Shopify `userErrors` → a business error, not a 503.
 - Another shop's checkout id → 404. `PUT` after `complete` → 409. No address → `incomplete`.
 - `orders/create` for the agent order is ignored by the checkout path.
+- Prod, shop without a passed $0.01 self-test (US-05), total > 0.01 MXN → `complete` answers `store_not_configured`
+  (unrecoverable, "Esta tienda aún no termina su configuración de CoDi.") before the draft is completed: no order,
+  no push. No gate outside prod.
 
 
 ## Platform contract (for the MCP side)

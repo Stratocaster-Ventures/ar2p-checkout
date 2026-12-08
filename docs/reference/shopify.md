@@ -124,7 +124,8 @@ API Gateway HTTP API. `$default` stage throttled at 50 rps / 100 burst (PR #1); 
 | `GET /app`, `GET /app/*` | `app_home` | `verify_app_home_req` (ID token). Token exchange on first load, storing the expiring offline token | Server-rendered admin pages (§8) | PR #6 (skeleton) |
 | `GET /auth/patch-id-token` | `app_home` | — | Token-refresh bounce page required by `shopifyapp` | PR #6 |
 | `POST /app/api/pey` | `app_home` | ID token in `Authorization: Bearer` (`shopify.idToken()`), `verify_app_home_req` + the same claim checks as `GET /app`; no bearer → 405 | Save the shop's Pey key and webhook secret (KMS-encrypted), live key check in prod, or on dev with `peyLive` (ADR 010) | in PR (feat/pey-key-setup) |
-| `POST /app/api/*` (others) | `app_home` | same | Self-test, resend, reconcile | planned |
+| `POST /app/api/self-test`, `GET /app/api/self-test` | `app_home` | same (bearer only; no bearer → 405) | Start the $0.01 self-test with the shop's own client / report its status, polling `GET /transaction/{id}` while pending (merchant-onboarding.md, US-05) | in PR (feat/self-test) |
+| `POST /app/api/*` (others) | `app_home` | same | Resend, reconcile | planned |
 | `POST /shopify/webhooks` | `shopify_webhooks` | `verify_webhook_req` (HMAC; 401) + dedupe on `X-Shopify-Webhook-Id` | Enqueue to SQS; 200 within 5 s; unknown topic → 200, ignored | PR #1 |
 | `POST /pey/webhooks/{shopKey}` | `pey_webhooks` | Standard Webhooks with that shop's secret + dedupe on `webhook-id` | Enqueue a `PEY_PAID` job | PR #7 |
 | `GET /ext/charges`, `POST /ext/charges`, `POST /ext/charges/{id}/resend`, `POST /ext/charges/{id}/qr` | `ext_api` | `verify_checkout_ui_ext_req` (session token; `dest` = shop) + CORS `Access-Control-Allow-Origin: *` | Thank-you block API (§7) | planned |

@@ -144,9 +144,10 @@ def test_secrets_key_grants_each_role_only_its_attributes(dev: Template, prod: T
                 grants[(role, action)] = cond["StringEquals"]["kms:EncryptionContext:attr"]
         # Least privilege: who may encrypt or decrypt which secret attribute.
         assert grants == {
-            # Pey secrets: Encrypt only (onboarding stores them, app home can never read them back).
+            # Onboarding stores both Pey secrets; app home reads back only the key (the self-test), never the
+            # webhook secret.
             ("AppHome", "kms:Encrypt"): ["accessToken", "refreshToken", "peyApiKey", "peyWebhookSecret"],
-            ("AppHome", "kms:Decrypt"): ["accessToken", "refreshToken"],
+            ("AppHome", "kms:Decrypt"): ["accessToken", "refreshToken", "peyApiKey"],  # self-test (US-05)
             # refreshToken + Encrypt: shop_tokens.access_token() refreshes the 1-hour token and stores it.
             ("Worker", "kms:Decrypt"): ["peyApiKey", "accessToken", "refreshToken"],
             ("Worker", "kms:Encrypt"): ["accessToken", "refreshToken"],
@@ -375,11 +376,18 @@ def test_ucp_routes_lambda_and_least_privilege(dev: Template, prod: Template) ->
 
 
 def test_app_home_routes_and_least_privilege(dev: Template) -> None:
-    for route in ("GET /app", "GET /app/{proxy+}", "GET /auth/patch-id-token", "POST /app/api/pey"):
+    for route in (
+        "GET /app",
+        "GET /app/{proxy+}",
+        "GET /auth/patch-id-token",
+        "POST /app/api/pey",
+        "GET /app/api/self-test",
+        "POST /app/api/self-test",
+    ):
         dev.has_resource_properties("AWS::ApiGatewayV2::Route", {"RouteKey": route})
     dev.has_resource_properties(
         "AWS::Lambda::Function",
-        {"Handler": "ar2p_checkout.app_home.handler", "Timeout": 10, "Runtime": "python3.12"},
+        {"Handler": "ar2p_checkout.app_home.handler", "Timeout": 25, "Runtime": "python3.12"},
     )
     role = _role_logical_id(dev, "AppHomeFunction")
     (policy,) = [
@@ -426,7 +434,9 @@ def test_pey_live_off_by_default_and_never_on_prod(dev: Template, prod: Template
     for template in (dev, prod, synth("prod", peyLive="true", codiTestPhone="0000000000")):
         for env in _envs(template).values():
             assert "PEY_LIVE" not in env and "CODI_TEST_PHONE" not in env
-    assert _envs(dev)["ar2p_checkout.worker.handler"]["PEY_MAX_LIVE_AMOUNT"] == "0.01"
+    for handler in PEY_FUNCTIONS:  # the self-test (app home) sends with the worker's client and cap
+        assert _envs(dev)[handler]["PEY_MAX_LIVE_AMOUNT"] == "0.01"
+        assert "PEY_MAX_LIVE_AMOUNT" not in _envs(prod)[handler]
 
 
 @pytest.mark.parametrize("flag", ["true", True])  # `-c peyLive=true` arrives as a string
@@ -454,7 +464,7 @@ def test_pey_live_without_a_test_phone_or_with_a_double_fails_synth(context: dic
 
 def test_a_pey_double_on_dev_gets_only_the_simulator_phone(prod: Template) -> None:
     envs = _envs(synth("dev", pey_base_url="https://sim.example.test"))
-    for handler in ("ar2p_checkout.worker.handler", "ar2p_checkout.ucp.api.handler"):
+    for handler in (*PEY_FUNCTIONS, "ar2p_checkout.ucp.api.handler"):
         assert envs[handler]["PEY_BASE_URL"] == "https://sim.example.test"
         assert envs[handler]["CODI_TEST_PHONE"] == "0000000001" and "PEY_LIVE" not in envs[handler]
         assert envs[handler]["PEY_MAX_LIVE_AMOUNT"] == "1000000"  # no money moves on a double

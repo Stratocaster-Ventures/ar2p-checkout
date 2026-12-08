@@ -19,6 +19,7 @@ from botocore.config import Config
 
 from ar2p.webhooks import DynamoDedupeStore, Outcome, WebhookError, process_once, verify_and_parse
 from ar2p_checkout.payment import centavos_or_none
+from ar2p_checkout.self_test import PREFIX as SELF_TEST_PREFIX
 from ar2p_checkout.shops import ShopNotFound, ShopStore
 
 logger = Logger(service="pey-webhooks")
@@ -74,13 +75,18 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         logger.info("Pey webhook type not handled here", extra={"event": "webhook.ignored"})
         return _response(200)  # QR payments land with the Thank-you QR feature
 
+    charge_id = ev.metadata.externalMetadata.get("chargeId")
+    if isinstance(charge_id, str) and charge_id.startswith(SELF_TEST_PREFIX):
+        # The $0.01 self-test: app home polls Pey for it; it matches no charge, so queueing would only retry.
+        logger.info("Self-test payment; not queued", extra={"event": "webhook.self_test"})
+        return _response(200)
     message = {
         "type": "PEY_PAID",
         "shop": shop.shop,
         "webhookId": verified.webhook_id,
         "transactionId": ev.transactionId,
         "amountCentavos": centavos_or_none(ev.amount),  # None → the worker flags a mismatch
-        "chargeId": ev.metadata.externalMetadata.get("chargeId"),
+        "chargeId": charge_id,
     }
 
     def enqueue() -> None:

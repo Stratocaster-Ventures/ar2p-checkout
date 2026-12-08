@@ -54,6 +54,7 @@ class Shop:
     _decrypt: Decrypt = field(repr=False)
     agent_sales: bool = False  # `agentSalesEnabled`: the shop's UCP endpoint answers only when on
     agent_shipping: str = "0.00"  # `agentShippingFlat`: flat MXN shipping on agent orders (decimal string)
+    self_test_passed: bool = False  # `selfTestPassedAt` exists: the $0.01 self-test passed with this key
 
     def secret(self, attr: str) -> SecretStr:
         blob = self._blobs.get(attr)
@@ -80,6 +81,7 @@ def shop_from_item(item: dict[str, Any], decrypt: Decrypt) -> Shop:
         _decrypt=decrypt,
         agent_sales=item.get("agentSalesEnabled") is True,
         agent_shipping=str(item.get("agentShippingFlat") or "0.00"),
+        self_test_passed="selfTestPassedAt" in item,
     )
 
 
