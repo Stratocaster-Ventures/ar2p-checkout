@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | intake shipped (PR #1, 2026-12-01: acknowledged and queued); worker handling in PR (readiness S6) |
+| **Status** | intake shipped (PR #1, 2026-12-01: acknowledged and queued); worker handling shipped (PR #24, 2026-12-08) |
 | **Code** | `app/ar2p_checkout/shopify_webhooks.py` (`GDPR_TOPICS`, `_gdpr_identifiers`); `app/ar2p_checkout/gdpr.py`; `worker.dispatch` |
 | **Related** | [shopify-webhooks.md](shopify-webhooks.md); [reference/shopify.md §2](../reference/shopify.md#webhook-topics); [ADR 012](../adr/012-compliance-jobs-drop-unreadable-and-alarm.md); [runbook §8](../reference/runbook.md#8-compliance-requests-gdpr); US-21; Q-GDPR-DELIVERY, Q-GDPR-REINSTALL, Q-GDPR-RETENTION, Q-GDPR-QUEUE |
 
