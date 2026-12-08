@@ -521,3 +521,13 @@ def test_every_http_lambda_has_an_error_alarm(dev: Template) -> None:
     assert patterns == {'{ $.event = "webhook.signature_invalid" }', '{ $.event = "webhook.enqueue_failed" }'}
     for fn in ("ShopifyWebhooks", "PeyWebhooks"):
         assert f"{fn}SignatureInvalid" in names and f"{fn}EnqueueFailed" in names
+
+
+def test_stack_is_tagged_with_both_deployed_commits() -> None:
+    t = synth("dev", gitSha="abc123", ar2pSha="def456")
+    tables = t.find_resources("AWS::DynamoDB::GlobalTable").values()
+    assert tables
+    for table in tables:
+        tags = [tag for replica in table["Properties"]["Replicas"] for tag in replica.get("Tags", [])]
+        assert {"Key": "commit", "Value": "abc123"} in tags
+        assert {"Key": "ar2pCommit", "Value": "def456"} in tags

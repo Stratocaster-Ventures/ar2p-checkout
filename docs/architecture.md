@@ -271,8 +271,9 @@ All four tables exist in CDK as of PR #4 (`Events` since PR #1). Prod: PITR on a
   after the quota is raised.
 - **Shopify IP allowlist.** Required for custom-distribution installs on stores outside Jose's organization (since
   Nov 20, 2026). Lambda egress is dynamic, so allow AWS's ASNs (AS16509, AS14618) and the deployment's countries.
-- CI (GitHub Actions): lint, type checks, unit and contract tests, `cdk synth`, gitleaks. Deploys are manual
-  (`cdk deploy`), by Jose, with Jose's go for prod.
+- CI (GitHub Actions): lint, type checks, unit and contract tests, `cdk synth`, gitleaks. Deploys are manual,
+  by Jose, with Jose's go for prod, via `scripts/deploy_clean.sh` (clean `origin/main` worktrees of both repos; stack
+  tagged `commit` / `ar2pCommit`).
 
 ## 9. Observability
 

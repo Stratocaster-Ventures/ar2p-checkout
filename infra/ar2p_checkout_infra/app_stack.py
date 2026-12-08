@@ -69,6 +69,10 @@ class CheckoutAppStack(cdk.Stack):
         super().__init__(scope, construct_id, **kwargs)
         cdk.Tags.of(self).add("project", "ar2p-checkout")
         cdk.Tags.of(self).add("stage", stage)
+        # Provenance: scripts/deploy_clean.sh passes both deployed origin/main SHAs.
+        for ctx, tag in (("gitSha", "commit"), ("ar2pSha", "ar2pCommit")):
+            if sha := self.node.try_get_context(ctx):
+                cdk.Tags.of(self).add(tag, str(sha))
         prod = stage == "prod"
         if prod:  # a prod stack without these answers 500 (app home) or refuses every agent (UCP): fail synth
             missing = [k for k in PROD_CONTEXT if not str(self.node.try_get_context(k) or "").strip()]

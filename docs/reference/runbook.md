@@ -264,14 +264,18 @@ Live test payments (0.01 MXN) are refunded the same way (live run L8, [testing.m
 
 Manual, by Jose ([architecture.md §8](../architecture.md#8-environments-and-deployment)); never from CI.
 
-1. `git checkout main && git pull --ff-only`, then `make install`.
-2. `make ar2p-link AR2P=/path/to/ar2p` so the Lambda bundle includes the Pey client
-   ([ADR 007](../adr/007-ar2p-local-path-dependency.md), `infra/ar2p_checkout_infra/lambda_code.py`).
-3. `make check` and read its exit code.
-4. `cd infra && npx --yes aws-cdk@2 diff -c stage=dev -c shopifyClientId=<client_id>`, then `deploy` with the same
-   context. Prod adds `-c stage=prod -c ucp_platform_profile=… -c ucp_platform_issuer=… -c ucp_platform_jwks=…` and
-   refuses to synth without them (`PROD_CONTEXT` in `app_stack.py`).
-5. After a first deploy: subscribe to the alerts topic, point the Shopify TOML webhooks at the `ShopifyWebhooksUrl`
+1. `AR2P=/path/to/ar2p scripts/deploy_clean.sh <stage> -c shopifyClientId=<client_id> [-c …]` (AWS credentials in
+   the environment). It makes fresh detached worktrees of `origin/main` of **both** repos, links `vendor/ar2p` to the
+   clean ar2p ([ADR 007](../adr/007-ar2p-local-path-dependency.md), `infra/ar2p_checkout_infra/lambda_code.py`), runs
+   `make check` (with the ar2p tests), deploys with `--require-approval broadening`, tags the stack `commit=<sha>` and
+   `ar2pCommit=<sha>`, and removes the worktrees. Put both printed SHAs in the deploy note. Never deploy from a working
+   tree: it can hold uncommitted or unmerged code (readiness S8).
+2. Prod adds `-c ucp_platform_profile=… -c ucp_platform_issuer=… -c ucp_platform_jwks=…` and refuses to synth
+   without them (`PROD_CONTEXT` in `app_stack.py`). To preview first, run `cdk diff` with the same context from a
+   clean worktree.
+3. Check what's running: `aws cloudformation describe-stacks --stack-name AR2PCheckoutApp-<stage> --query
+   'Stacks[0].Tags'`.
+4. After a first deploy: subscribe to the alerts topic, point the Shopify TOML webhooks at the `ShopifyWebhooksUrl`
    output ([reference/shopify.md §2](shopify.md#2-app-configuration)).
 
 Redact `CODI_TEST_PHONE` (`55XXXXXXXX`) before pasting a `cdk diff` anywhere.
