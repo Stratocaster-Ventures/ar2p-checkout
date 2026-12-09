@@ -20,6 +20,10 @@ set no test phone, so every push was refused.
   (fake key, never a `pey.mx` host), and demo carts cost more than a centavo. The phone guard stays.
 - Synth fails for a non-https URL or any `pey.mx` host, and when `peyLive=true` is set as well (ADR 010).
 - The platform side is `ar2p` ADR 009. Run book: `ar2p` `docs/reference/testing.md` §5b.
+- Since Dec 8, `ar2p` ADR 010 hosts the double on Lambda in the platform stack (`-c peySim=true`). Its `/store`
+  tenant signs with an operator-seeded copy of this store's webhook secret, so this app's key policy and code stay
+  unchanged. Point `pey_base_url` at its `PeySimStoreUrl` output (`testing.md` §5c). The "Host the simulator on
+  Lambda" alternative below was rejected before that.
 
 ## Alternatives
 
