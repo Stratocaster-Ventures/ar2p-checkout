@@ -22,7 +22,7 @@ dev = [
   "jsonschema>=4.23",  # UCP response validation against the vendored 2026-08-25 schemas
 ]
 # Q-AR2P-DEP: `ar2p` is private and unreleased. Locally `vendor/ar2p` is a gitignored symlink to an `ar2p`
-# checkout (`make ar2p-link`); CI has no access, so this group is opt-in (ADR 007).
+# checkout (`make ar2p-link`; CI does the same with a deploy key), so this group is opt-in (ADR 007).
 ar2p = ["ar2p"]
 
 [tool.uv.sources]
@@ -52,7 +52,7 @@ mypy_path = "app"
 module = ["boto3", "boto3.*", "botocore", "botocore.*"]
 ignore_missing_imports = true
 
-# Q-AR2P-DEP: resolved and fully typed locally (`vendor/ar2p`); absent in CI, where it types as Any (ADR 007).
+# Q-AR2P-DEP: fully typed when `vendor/ar2p` is linked (locally and in CI); types as Any without it (ADR 007).
 [[tool.mypy.overrides]]
 module = ["ar2p", "ar2p.*"]
 ignore_missing_imports = true
