@@ -58,59 +58,88 @@ PAGE = Template("""<!doctype html>
 </head>
 <body>
 <s-page heading="AR2P Checkout">
-<s-section heading="Conecta pey">
-<s-paragraph>Paso 1. En portal.pey.mx crea una llave de API solo para esta tienda y pégala aquí.
-pey permite una sola
-URL de webhook por llave, así que no uses la llave de otra integración.</s-paragraph>
+<s-section heading="1 · Conecta tu llave">
+<s-paragraph>Crea en portal.pey.mx una llave de API solo para esta tienda y pégala aquí.</s-paragraph>
+<s-paragraph color="subdued">
+pey permite una URL de webhook por llave: no uses la de otra integración.</s-paragraph>
 <s-password-field id="pey-key" label="Llave de API de pey" autocomplete="off"></s-password-field>
-<s-paragraph id="pey-key-status">$key_status</s-paragraph>
-<s-paragraph>Paso 2. Copia esta URL y pégala en
-portal.pey.mx → Desarrollador → ⚙ en tu API Key → URL del Webhook.
-Luego pega aquí el secreto del webhook que te muestra pey.</s-paragraph>
-<s-text type="strong" id="pey-webhook-url">$webhook_url</s-text>
-<s-password-field id="pey-whsec" label="Secreto del webhook (whsec_…)" autocomplete="off"></s-password-field>
-<s-paragraph id="pey-whsec-status">$secret_status</s-paragraph>
-<s-paragraph id="pey-error" tone="critical"></s-paragraph>
-<s-button id="pey-save" variant="primary">Guardar</s-button>
+<s-stack direction="inline" gap="base" alignItems="center">
+<s-button id="pey-key-save" variant="primary">Guardar llave</s-button>
+<s-badge id="pey-key-status" tone="$key_tone" data-none="$key_none">$key_status</s-badge>
+</s-stack>
+<s-paragraph id="pey-key-error" tone="critical"></s-paragraph>
 </s-section>
-<s-section heading="Prueba de $$0.01">
-<s-paragraph>Paso 5. Escribe tu celular y te enviaremos un cobro de $$0.01 con tu propia llave de pey.
-Apruébalo en tu app bancaria. Las ventas reales se activan cuando la prueba se completa.</s-paragraph>
-<s-text-field id="st-phone" label="Tu celular (10 dígitos)" autocomplete="tel" inputmode="tel"></s-text-field>
-<s-paragraph id="st-status" data-status="$st_status" aria-live="polite">$st_message</s-paragraph>
+<s-section heading="2 · Webhook">
+<s-paragraph>Copia esta URL y pégala en
+portal.pey.mx → Desarrollador → ⚙ en tu llave → URL del Webhook.</s-paragraph>
+<s-stack direction="inline" gap="base" alignItems="center">
+<s-text type="strong" id="pey-webhook-url">$webhook_url</s-text>
+<s-button id="pey-copy" icon="clipboard" accessibilityLabel="Copiar la URL del webhook">Copiar</s-button>
+</s-stack>
+<s-paragraph>Luego pega aquí el secreto del webhook que te muestra pey.</s-paragraph>
+<s-password-field id="pey-whsec" label="Secreto del webhook (whsec_…)" autocomplete="off"></s-password-field>
+<s-stack direction="inline" gap="base" alignItems="center">
+<s-button id="pey-whsec-save" variant="primary">Guardar secreto</s-button>
+<s-badge id="pey-whsec-status" tone="$secret_tone" data-none="$secret_none">$secret_status</s-badge>
+</s-stack>
+<s-paragraph id="pey-whsec-error" tone="critical"></s-paragraph>
+</s-section>
+<s-section heading="3 · Prueba de $$0.01">
+<s-paragraph>Te enviamos un cobro de $$0.01 con tu propia llave. Apruébalo en tu app bancaria.</s-paragraph>
+<s-paragraph color="subdued">Las ventas reales se activan cuando la prueba se completa.</s-paragraph>
+<s-text-field id="st-phone" label="Tu celular (10 dígitos)" inputmode="tel"></s-text-field>
+<s-stack direction="inline" gap="base" alignItems="center">
 <s-button id="st-send">Enviar prueba de $$0.01</s-button>
+<span id="st-badge"$st_badge_hidden><s-badge tone="success">Conectado</s-badge></span>
+</s-stack>
+<s-paragraph id="st-status" data-status="$st_status" aria-live="polite">$st_message</s-paragraph>
 </s-section>
 </s-page>
 <script>
 // Inline is allowed: verify_app_home_req's CSP sets only frame-ancestors.
 // Responses go in via textContent only.
-document.getElementById("pey-save").addEventListener("click", async () => {
-  const btn = document.getElementById("pey-save");
-  const err = document.getElementById("pey-error");
-  const key = document.getElementById("pey-key");
-  const whsec = document.getElementById("pey-whsec");
-  btn.loading = true;
-  err.textContent = "";
-  try {
-    const res = await fetch("/app/api/pey", {
-      method: "POST",
-      headers: {"Authorization": "Bearer " + (await shopify.idToken()), "Content-Type": "application/json"},
-      body: JSON.stringify({apiKey: key.value || "", webhookSecret: whsec.value || ""}),
-    });
-    const out = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      err.textContent = out.message || "No pudimos guardar. Intenta de nuevo.";
-      return;
+// Each section saves its own field; POST /app/api/pey accepts either one.
+const saved = (el, text) => {
+  el.textContent = text;
+  el.tone = text === el.dataset.none ? "neutral" : "success";
+};
+const saveField = (field, bodyKey) => {
+  const btn = document.getElementById(field + "-save");
+  btn.addEventListener("click", async () => {
+    const input = document.getElementById(field);
+    const err = document.getElementById(field + "-error");
+    btn.loading = true;
+    err.textContent = "";
+    try {
+      const res = await fetch("/app/api/pey", {
+        method: "POST",
+        headers: {"Authorization": "Bearer " + (await shopify.idToken()), "Content-Type": "application/json"},
+        body: JSON.stringify({[bodyKey]: input.value || ""}),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        err.textContent = out.message || "No pudimos guardar. Intenta de nuevo.";
+        return;
+      }
+      input.value = "";
+      saved(document.getElementById("pey-key-status"), out.keyStatus);
+      saved(document.getElementById("pey-whsec-status"), out.secretStatus);
+      shopify.toast.show("Guardado");
+    } catch (e) {
+      err.textContent = "No pudimos guardar. Intenta de nuevo.";
+    } finally {
+      btn.loading = false;
     }
-    key.value = "";
-    whsec.value = "";
-    document.getElementById("pey-key-status").textContent = out.keyStatus;
-    document.getElementById("pey-whsec-status").textContent = out.secretStatus;
-    shopify.toast.show("Guardado");
+  });
+};
+saveField("pey-key", "apiKey");
+saveField("pey-whsec", "webhookSecret");
+document.getElementById("pey-copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(document.getElementById("pey-webhook-url").textContent.trim());
+    shopify.toast.show("URL copiada");
   } catch (e) {
-    err.textContent = "No pudimos guardar. Intenta de nuevo.";
-  } finally {
-    btn.loading = false;
+    shopify.toast.show("No pudimos copiar. Selecciona la URL y cópiala.", {isError: true});
   }
 });
 // $$0.01 self-test: start with POST, then GET every 3 s while pending (the server polls Pey).
@@ -122,6 +151,7 @@ document.getElementById("pey-save").addEventListener("click", async () => {
   const show = (res) => {
     out.textContent = res.message || "";
     out.dataset.status = res.status || "";
+    document.getElementById("st-badge").hidden = res.status !== "passed";
     clearTimeout(timer);
     if (res.status === "pending") timer = setTimeout(poll, 3000);
   };
@@ -284,10 +314,15 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         "polaris": POLARIS,
         "webhook_url": f"https://{event['requestContext']['domainName']}/pey/webhooks/{shop_key}",
         "key_status": key_status,
+        "key_none": pey_setup.KEY_NONE,
+        "key_tone": "neutral" if key_status == pey_setup.KEY_NONE else "success",
         "secret_status": secret_status,
+        "secret_none": pey_setup.SECRET_NONE,
+        "secret_tone": "neutral" if secret_status == pey_setup.SECRET_NONE else "success",
         # The stored status only: rendering the page never calls Pey (the page's script polls).
         **{f"st_{k}": v for k, v in self_test.view_raw(item).items()},
     }
+    values["st_badge_hidden"] = "" if values["st_status"] == "passed" else " hidden"  # a <span> attribute
     body = PAGE.substitute({k: html.escape(v, quote=True) for k, v in values.items()})
     return {
         "statusCode": 200,

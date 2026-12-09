@@ -136,7 +136,7 @@ sequenceDiagram
   APP->>APP: verify signature, dedupe, match transactionId
   APP->>SC: orderMarkAsPaid(order)
   APP->>APP: Charge PAID → SETTLED
-  TY-->>B: "Pagado ✓"
+  TY-->>B: "Pagado"
 ```
 
 Step by step (merchant setup, order re-read, phone priority, notes and tags):

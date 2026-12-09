@@ -1,7 +1,7 @@
 """Fixtures for the checkout payment path: moto DynamoDB, a fake Pey, a fake Shopify Admin, a settable clock.
 
-These tests need the `ar2p` library (Pey client, money, phone, webhooks). It is private and unreleased, so CI
-can't install it yet: the whole package skips there, naming Q-AR2P-DEP (ADR 007). Locally: `make ar2p-link`.
+These tests need the `ar2p` library (Pey client, money, phone, webhooks). Without it the package skips locally
+(Q-AR2P-DEP, ADR 007; fix with `make ar2p-link`). CI links it; `tests/conftest.py` fails a CI run without it.
 """
 
 from __future__ import annotations

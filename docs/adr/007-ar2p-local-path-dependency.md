@@ -1,6 +1,8 @@
 # 007: Depend on `ar2p` through an opt-in local path until it can be installed
 
-Status: accepted (Dec 1, 2026, PR #7)
+Status: accepted (Dec 1, 2026, PR #7). Update Dec 8: CI now checks out `ar2p` `main` with a read-only
+deploy key (secret `AR2P_DEPLOY_KEY`) and runs `make ar2p-link`, so the "CI has no link" bullets below no longer
+apply in CI; `tests/conftest.py` fails a CI run (`CI=true`) that lacks `ar2p`. The local path setup is unchanged.
 
 ## Context
 

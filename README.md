@@ -10,7 +10,7 @@ its bank account and mark each order paid by hand. AR2P Checkout removes that st
 1. The shopper picks **"Pagar con CoDi (pey)"** at checkout.
 2. The app sends a CoDi payment request to the shopper's phone. They approve it in their bank app.
 3. When the bank confirms the payment, the app marks the Shopify order **Paid** automatically. The Thank-you page
-   switches to **Pagado ✓**.
+   switches to **Pagado**.
 
 If the request expires unpaid, the order stays pending and nothing is charged; a payment that arrives late still
 marks it paid. Payments that need a human (a duplicate or a different amount) are flagged, never marked paid twice.
@@ -26,9 +26,9 @@ protocol: the agent builds the order, and the shopper approves the same CoDi req
 Install from the custom install link you receive. Create the "Pagar con CoDi (pey)" manual payment method in
 Shopify (Settings → Payments). Then, in the app's **Configuración inicial**:
 
-- **Paso 1:** paste your Pey API key.
-- **Paso 2:** connect the Pey webhook (copy the URL into the Pey portal, paste back the signing secret).
-- **Paso 5:** run the $0.01 self-test to your own phone. In production, real amounts unlock only after it passes.
+- **1 · Conecta tu llave:** paste your Pey API key.
+- **2 · Webhook:** connect the Pey webhook (copy the URL into the Pey portal, paste back the signing secret).
+- **3 · Prueba de $0.01:** run the $0.01 self-test to your own phone. In production, real amounts unlock only after it passes.
 
 Details: [docs/features/merchant-onboarding.md](docs/features/merchant-onboarding.md).
 
@@ -60,7 +60,7 @@ sequenceDiagram
   APP->>APP: verify signature, dedupe, match transactionId
   APP->>SC: orderMarkAsPaid(order)
   APP->>APP: Charge PAID → SETTLED
-  TY-->>B: "Pagado ✓"
+  TY-->>B: "Pagado"
 ```
 
 Run it yourself, offline (DynamoDB Local, the `ar2p` Pey simulator, a mocked Shopify Admin; no AWS account, no

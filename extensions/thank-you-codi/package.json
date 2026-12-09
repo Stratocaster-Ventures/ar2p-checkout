@@ -4,8 +4,16 @@
   "version": "1.0.0",
   "license": "UNLICENSED",
   "dependencies": {
-    "preact": "^10.27.0",
+    "@preact/signals": "^2.0.0",
     "@shopify/ui-extensions": "2026.10.x",
-    "@preact/signals": "^2.0.0"
+    "preact": "^10.27.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   }
 }
