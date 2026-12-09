@@ -170,7 +170,14 @@ def test_page_shell_and_csp(aws: dict[str, Any]) -> None:
     assert f'<meta name="shopify-api-key" content="{CLIENT_ID}">' in body
     assert '<script src="https://cdn.shopify.com/shopifycloud/app-bridge.js"></script>' in body
     assert '<script src="https://cdn.shopify.com/shopifycloud/polaris-1.js"></script>' in body
-    assert "Conecta pey" in body and "Aún no has guardado tu llave." in body
+    assert "Conecta pey" not in body and "Paso" not in body
+    for heading in ("1 · Conecta tu llave", "2 · Webhook", "3 · Prueba de $0.01"):
+        assert f'<s-section heading="{heading}">' in body
+    # Nothing saved yet: neutral badges, no "Conectado".
+    assert 'id="pey-key-status" tone="neutral"' in body and "Aún no has guardado tu llave." in body
+    assert 'id="pey-whsec-status" tone="neutral"' in body
+    assert '<span id="st-badge" hidden>' in body
+    assert '<s-button id="pey-copy" icon="clipboard"' in body and "navigator.clipboard.writeText" in body
     assert "polaris-1.js" in headers["Link"]
 
 
