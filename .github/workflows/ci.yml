@@ -18,9 +18,6 @@ jobs:
     timeout-minutes: 15
     env:
       STAGE: ci  # PEY_API_KEY is never set in CI; the client refuses live calls without it.
-      # Q-AR2P-DEP (ADR 007): the private `ar2p` library can't be installed here yet. tests/payment/ skips with
-      # that reason, and `make synth` bundles the Lambdas without it (synth only; CI never deploys).
-      AR2P_BUNDLE_OPTIONAL: "1"
     services:
       # DynamoDB-backed tests fail (not skip) when CI is set and this isn't reachable.
       dynamodb:
@@ -36,7 +33,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: uv sync --all-packages --frozen
+      # Q-AR2P-DEP (ADR 007): the private `ar2p` library, read with a read-only deploy key and linked the same
+      # way as locally. Under gitignored vendor/, so ruff and gitleaks don't scan it. tests/conftest.py fails
+      # the run if it's missing, so the money-path tests can't silently skip here.
+      - uses: actions/checkout@v4
+        with:
+          repository: JoseCToscano/ar2p
+          ref: main
+          path: vendor/ar2p-src
+          ssh-key: ${{ secrets.AR2P_DEPLOY_KEY }}
+          persist-credentials: false
+      - run: make ar2p-link AR2P="$GITHUB_WORKSPACE/vendor/ar2p-src"
       - run: make lint
       - run: make typecheck
       - run: make test
