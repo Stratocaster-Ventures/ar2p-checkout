@@ -80,7 +80,7 @@ Routes (API Gateway HTTP API) are listed in [reference/shopify.md §3](reference
   - So every charge goes to the credential holder's own account (Reglas §7(c)), and the app never aggregates other
     businesses' payments or resells API access.
 - **`bankAccountId` is never used.** It would let one key collect for CLABEs it doesn't own.
-- **The demo store is Jose's**, with Jose's Pey key, so all demo money goes to Jose's own CLABE.
+- **The demo store is the maintainer's**, with the maintainer's Pey key, so all demo money goes to the maintainer's own CLABE.
 - **Secrets at rest:**
   - Per-shop Pey key and webhook secret, and Shopify offline access and refresh tokens: KMS-encrypted attributes in
     DynamoDB, under one CMK per stage (`alias/ar2p-checkout-{stage}-secrets`, PR #4).
@@ -224,7 +224,7 @@ Rules:
 - **Amount check.** The webhook `amount` must equal the charge amount. On a mismatch → `NEEDS_ATTENTION`, never paid.
 - **Resend.** Only from `EXPIRED`, or from `REQUESTED` after a 60 s cooldown, which supersedes the old charge. Once
   per charge. A late payment on a superseded charge still counts; if both get paid, the second → `NEEDS_ATTENTION`.
-- **UCP checkout status mapping** (rows marked * are PR #3 defaults, not in the planning docs; awaiting Jose):
+- **UCP checkout status mapping** (rows marked * are PR #3 defaults, not in the planning docs; awaiting the maintainer):
 
   | Charge state | UCP checkout status |
   |--------------|---------------------|
@@ -278,24 +278,24 @@ All four tables exist in CDK as of PR #4 (`Events` since PR #1). Prod: PITR on a
 | Stage | Purpose | Pey | Shopify |
 |-------|---------|-----|---------|
 | `local` | unit + contract tests, Pey simulator | mock only | none |
-| `dev` | deployed stack, dev store, simulated webhooks | mock by default; live only by explicit opt-in (`-c peyLive=true -c codiTestPhone=…`, [ADR 010](adr/010-live-pey-outside-prod-by-opt-in.md)) or the live-test script, always ≤ 0.01 MXN to `CODI_TEST_PHONE` | dev store |
+| `dev` | deployed stack, dev store, simulated webhooks | mock by default; live only by explicit opt-in (`-c peyLive=true -c codiTestPhone=…`, [ADR 010](adr/010-live-pey-outside-prod-by-opt-in.md)), always ≤ 0.01 MXN to `CODI_TEST_PHONE` | dev store |
 | `prod` | demo, judges, pilots | live | demo store + pilot stores |
 
 - One AWS account, region `us-east-2` (Q-REGION, decided Dec 1), CLI profile `ar2p`.
 - AWS budget of $20/month, `ar2p-monthly`, created by the prod stack only (PR #4), notifying the alerts topic.
 - No reserved concurrency on the webhook Lambdas: the account's whole quota is 10 (open-questions C14). Restore
   after the quota is raised.
-- **Shopify IP allowlist.** Required for custom-distribution installs on stores outside Jose's organization (since
+- **Shopify IP allowlist.** Required for custom-distribution installs on stores outside the maintainer's organization (since
   Nov 20, 2026). Lambda egress is dynamic, so allow AWS's ASNs (AS16509, AS14618) and the deployment's countries.
 - CI (GitHub Actions): lint, type checks, unit and contract tests, `cdk synth`, gitleaks. Deploys are manual,
-  by Jose, with Jose's go for prod, via `scripts/deploy_clean.sh` (clean `origin/main` worktrees of both repos; stack
+  by the maintainer, with the maintainer's go for prod, via `scripts/deploy_clean.sh` (clean `origin/main` worktrees of both repos; stack
   tagged `commit` / `ar2pCommit`).
 
 ## 9. Observability
 
 - Lambda Powertools for structured JSON logs, metrics and tracing. Correlation id: `chargeId`. Log retention 14 days; prod log groups survive a stack delete (`RETAIN`), dev ones go with the stack.
   Rules: `.claude/rules/logging.md`.
-- Alerts SNS topic `ar2p-checkout-{stage}-alerts` (PR #4), no subscription in code; Jose subscribes after deploy.
+- Alerts SNS topic `ar2p-checkout-{stage}-alerts` (PR #4), no subscription in code; the maintainer subscribes after deploy.
 - Alarms:
 
   | Alarm | Status |

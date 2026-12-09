@@ -75,5 +75,9 @@ components `2026-10` have no QR component, render a PNG (`generateImage: true`, 
 
 ## Tests
 
-Planned: session-token verification (valid, wrong `dest`, expired); each server-side limit; resend cooldown; CORS
-header; extension UI states (vitest) with screenshots in the PR.
+Shipped (`tests/charges/test_ext_api.py`, read-only `GET /ext/charges`): requested → paid with only state, amount
+and expiry returned; another shop's order is invisible; missing, malformed or wrongly signed session tokens get nothing; only order
+GIDs are accepted; CORS preflight without a token; CORS headers on every answer; every Charge state maps to a view.
+
+Planned (with send/resend): each server-side limit; resend cooldown; extension UI states (vitest) with screenshots
+in the PR.

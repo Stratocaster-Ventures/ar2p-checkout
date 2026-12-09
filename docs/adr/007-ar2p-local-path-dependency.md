@@ -32,7 +32,7 @@ credentials to fetch it (Q-AR2P-DEP). `make check` must stay green both locally 
 | Vendor (copy) `ar2p` into this repo | Forks the money guards and webhook verification; the brief forbids it |
 | A git dependency on a commit of the private repo | CI can't fetch it without a token (Q-AR2P-DEP), and the commit would have to be pushed to `ar2p` from here |
 | A required path dependency | `uv sync`/`uv run` fail in CI and every other checkout without the path |
-| A CI deploy key or fine-grained token now | Needs Jose (a secret and repo settings); still the right end state |
+| A CI deploy key or fine-grained token now | Needs the maintainer (a secret and repo settings); still the right end state |
 
 ## Consequences
 

@@ -1,8 +1,17 @@
-# S2–S4: manual steps for Jose (dev store + Shopify CLI)
+# S2–S4: manual steps for the maintainer (dev store + Shopify CLI)
 
-Prepared Nov 30, 2026 by the agent. **These steps haven't been run.** They need your Shopify login, the dev store and
-(for S2) a `cdk deploy` of `dev`, which only you can do. Write each result to `docs/spikes/S02-shopifyapp-lambda.md`,
-`S03-manual-payment-method.md` and `S04-draft-orders.md` (question, what you did, result, decision).
+Prepared Nov 30, 2026 by the agent.
+
+**Status (Dec 8, from the repo history and docs):**
+
+| Step | Done | Evidence / what's left |
+|------|------|------------------------|
+| 0. Dev store, CLI, app config | Yes (Dec 2) | Dev store `ar2p-demo-mx` in MXN, "Pagar con CoDi (pey)" created by hand, phone required; `shopify.app.toml` linked and released (PR #10); [reference/shopify.md](../reference/shopify.md) §2 |
+| S2. Install, token exchange, webhook intake | Install yes (Dec 2) | `AR2PCheckoutApp-dev` deployed and the app installed on the dev store; the app home loads and the shop row has its tokens. The `shopify app webhook trigger` checks (steps 3–5) have no recorded result. Write-up: [S02-install-token-exchange.md](S02-install-token-exchange.md) (this replaces the planned `S02-shopifyapp-lambda.md`) |
+| S3. Manual method → `orderMarkAsPaid` | No | No test order recorded yet, so the exact `paymentGatewayNames` string and a live `orderMarkAsPaid` are unverified (Q-SHOP-MANUAL stays open). The planned `S03-manual-payment-method.md` was never written; record results in this file's S3 section. The worker never calls `orderMarkAsPaid` twice, so step 5 no longer blocks anything (Q-SHOP-MARKPAID-TWICE, answered by the code) |
+| S4. Draft orders | Offline only | [S04-draft-orders.md](S04-draft-orders.md): verified against the 2026-10 docs and validator; the live check is still pending |
+
+They need the maintainer's Shopify login and the dev store.
 
 The CLI commands and flags below come from shopify.dev "Shopify CLI → app" (`app config link`, `app config
 validate`, `app deploy`, `app execute`, `app graphiql`, `app webhook trigger`). The GraphQL fields come from the

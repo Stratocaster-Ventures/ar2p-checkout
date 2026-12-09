@@ -7,7 +7,7 @@ Status: proposed (Dec 2, 2026)
 Pey has no sandbox. Until now only `prod` built its Pey client with `live=True`; on `dev` the client refused
 `https://api.pey.mx` (fail closed) unless a Pey double was named with `-c pey_base_url=…`. That made the dev store
 unable to send a real $0.01 push, and the app home's key check ([merchant-onboarding](../features/merchant-onboarding.md),
-US-02) could only save dev keys unverified. Jose decided (Dec 2) that dev may talk to live Pey, but only when the
+US-02) could only save dev keys unverified. The maintainer decided (Dec 2) that dev may talk to live Pey, but only when the
 deploy says so explicitly and with the money guards intact.
 
 ## Decision
@@ -27,7 +27,7 @@ deploy says so explicitly and with the money guards intact.
 
 | Option | Why not |
 |--------|---------|
-| Keep dev mock-only; live only via the live-test script | The installed dev store can't run its real checkout or verify a merchant key |
+| Keep dev mock-only; live only via a standalone live-test script (never written) | The installed dev store can't run its real checkout or verify a merchant key |
 | A dev "prod-like" flag that also lifts the guards | One mistyped deploy could charge real buyers real amounts from a dev stack |
 | Put the test phone in `cdk.json` | A real phone number in the repo (CLAUDE.md §0.2) |
 

@@ -1,7 +1,11 @@
 # S2: install, token exchange and app home on Lambda
 
-Dec 1, 2026. Offline half done by the agent (PR `feat/install-token-exchange`). The live half needs Jose's
-`shopify auth login`, the dev store and a `cdk deploy` of `dev`; the steps are below and **haven't been run**.
+Dec 1, 2026. Offline half done by the agent (PR `feat/install-token-exchange`).
+
+**Live status (Dec 8):** the install works. `AR2PCheckoutApp-dev` is deployed, the app was installed on the dev store
+`ar2p-demo-mx` on Dec 2 from the repo's `shopify.app.toml` (PR #10), the embedded app home loads and the shop is saved
+with its tokens. Not recorded: the uninstall/reinstall timing (Q-UNINSTALL-SKEW) and refresh rotation
+(Q-REFRESH-ROTATION).
 
 ## Question
 
@@ -43,7 +47,7 @@ the right CSP, and forget the shop on `app/uninstalled`? Does `2026-10` hand out
 5. **Background refresh** (`shop_tokens.access_token`) refreshes with the stored refresh token when the access token is
    within 5 minutes of expiry, and writes the rotation only while the shop is still `ACTIVE`.
 
-## Manual steps for Jose (not run)
+## Manual steps for the maintainer (install done Dec 2; kept for a fresh store)
 
 Prerequisite: S2–S4 step 0 in `S02-S04-steps.md` (CLI login, app `AR2P Checkout Dev`, dev store, `shopify app
 config link`). Never paste the client secret on a command line; read it with `read -rs`.

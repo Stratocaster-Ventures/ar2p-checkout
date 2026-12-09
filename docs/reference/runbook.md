@@ -12,7 +12,7 @@ Rules that apply to every step:
   below. Phones in notes are `55XXXXXXXX`.
 - **Never call the live Pey API** from a laptop to "check". Pey has no sandbox. The merchant checks their own Pey
   account.
-- **Deploys and live runs need Jose's go** (`CLAUDE.md`, [architecture.md §8](../architecture.md#8-environments-and-deployment)).
+- **Deploys and live runs need the maintainer's go** (`CLAUDE.md`, [architecture.md §8](../architecture.md#8-environments-and-deployment)).
 
 ## 0. Setup
 
@@ -220,7 +220,7 @@ aws dynamodb update-item --table-name "$SHOPS" --key '{"shop":{"S":"<shop>.mysho
 ### 4.2 All shops
 
 **There is no global kill switch** (no flag, env var or setting checked by the worker or the UCP Lambda;
-Q-KILL-SWITCH). Fallbacks, all AWS-level, none designed or tested as a switch, all with Jose's go:
+Q-KILL-SWITCH). Fallbacks, all AWS-level, none designed or tested as a switch, all with the maintainer's go:
 
 1. **Stop the checkout worker:** disable its SQS event source mapping. No pushes, polls or settlements run; jobs wait
    in `jobs` (default 4-day retention, so re-enable within that).
@@ -264,7 +264,7 @@ Live test payments (0.01 MXN) are refunded the same way (live run L8, [testing.m
 
 ### 6.1 Deploying
 
-Manual, by Jose ([architecture.md §8](../architecture.md#8-environments-and-deployment)); never from CI.
+Manual, by the maintainer ([architecture.md §8](../architecture.md#8-environments-and-deployment)); never from CI.
 
 1. `AR2P=/path/to/ar2p scripts/deploy_clean.sh <stage> -c shopifyClientId=<client_id> [-c …]` (AWS credentials in
    the environment). It makes fresh detached worktrees of `origin/main` of **both** repos, links `vendor/ar2p` to the
@@ -293,7 +293,7 @@ Chosen at deploy time by context; switching is a redeploy.
 | Context | Effect | Source |
 |---------|--------|--------|
 | none | The Pey client refuses the live API (fail closed). Keys are saved unverified | `pey_setup.pey_live()`, [ADR 010](../adr/010-live-pey-outside-prod-by-opt-in.md) |
-| `-c peyLive=true -c codiTestPhone=$CODI_TEST_PHONE` | Live Pey from dev: `PEY_LIVE=1`, cap `PEY_MAX_LIVE_AMOUNT=0.01`, only `CODI_TEST_PHONE` may be charged. Real money: only after Jose says "go live" | `pey_live_env`, ADR 010 |
+| `-c peyLive=true -c codiTestPhone=$CODI_TEST_PHONE` | Live Pey from dev: `PEY_LIVE=1`, cap `PEY_MAX_LIVE_AMOUNT=0.01`, only `CODI_TEST_PHONE` may be charged. Real money: only after the maintainer says "go live" | `pey_live_env`, ADR 010 |
 | `-c pey_base_url=https://…` | Simulator mode: a Pey double behind a tunnel. The worker sends the fake key `sim-key-not-real`, the only payer is the placeholder `0000000001`, no money moves | `pey_double_env`, `worker.pey_client`, [ADR 011](../adr/011-pey-double-gets-a-fake-key.md); simulator steps in `ar2p` `docs/reference/testing.md` §5b |
 
 Synth fails for `peyLive` without a 10-digit phone, for both options together, and for a `pey_base_url` that isn't
@@ -348,7 +348,7 @@ The app sends nothing anywhere; the operator gives the merchant what we hold for
 3. Write it up for the merchant: per order, the charges (amount in MXN = `amountCentavos / 100`, state, dates,
    `peyTransactionId`) and the masked phone fields. Plus: the app stores no name, email or address; Pey holds the
    payment itself under the merchant's own Pey account.
-4. Hand it to the merchant through Jose (the agent never sends it: CLAUDE.md "No outbound communication"). Note the
+4. Hand it to the merchant through the maintainer (the agent never sends it: CLAUDE.md "No outbound communication"). Note the
    `dataRequestId` and the date it was sent.
 
 No orders listed (`orderIds: []`): we hold nothing for that customer; tell the merchant so.

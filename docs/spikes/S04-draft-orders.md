@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Date** | Dec 1, 2026 |
-| **Status** | Verified offline against shopify.dev 2026-10 docs and the schema validator. **Live check pending** (steps below; Jose's app install isn't done yet). |
+| **Status** | Verified offline against shopify.dev 2026-10 docs and the schema validator. **Live check pending** (steps below). The app has been installed on the dev store since Dec 2, so the steps can run now; no live result is recorded yet. |
 | **Answers** | Q-DRAFT, Q-SHOP-DRAFT-PENDING (repo `docs/open-questions.md`, PR #5) |
 | **Decision** | [ADR 009](../adr/009-agent-orders-complete-with-receipt-terms.md) |
 
@@ -81,7 +81,7 @@ checkout `links`) and **`read_payment_terms`** (the draft's `paymentTerms`). Set
 `DraftOrderInput.paymentTerms` may also need `write_payment_terms` (the standalone `paymentTermsCreate` does);
 the docs don't say for the draft input, so the live check confirms it.
 
-## Not verified offline (live check, Jose)
+## Not verified offline (live check, the maintainer)
 
 Nothing here needs Pey or money. On the dev store, after the app install, with the Admin API at 2026-10 and
 the scopes `read_products,write_draft_orders,read_orders,write_orders,read_legal_policies,read_payment_terms`
