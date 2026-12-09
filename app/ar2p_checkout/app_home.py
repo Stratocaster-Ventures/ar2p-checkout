@@ -221,6 +221,28 @@ def _claims_problem(claims: dict[str, Any], query: str) -> str | None:
     return None
 
 
+def render_page(item: dict[str, Any] | None, domain_name: str) -> str:
+    """The page for a raw `Shops` item: statuses and last 4 only, never a secret, never a Pey call."""
+    key_status, secret_status = pey_setup.statuses(item)
+    shop_key = (item or {}).get("shopKey", {}).get("S", "")
+    values = {
+        "client_id": os.environ["SHOPIFY_CLIENT_ID"],
+        "app_bridge": APP_BRIDGE,
+        "polaris": POLARIS,
+        "webhook_url": f"https://{domain_name}/pey/webhooks/{shop_key}",
+        "key_status": key_status,
+        "key_none": pey_setup.KEY_NONE,
+        "key_tone": "neutral" if key_status == pey_setup.KEY_NONE else "success",
+        "secret_status": secret_status,
+        "secret_none": pey_setup.SECRET_NONE,
+        "secret_tone": "neutral" if secret_status == pey_setup.SECRET_NONE else "success",
+        # The stored status only: rendering the page never calls Pey (the page's script polls).
+        **{f"st_{k}": v for k, v in self_test.view_raw(item).items()},
+    }
+    values["st_badge_hidden"] = "" if values["st_status"] == "passed" else " hidden"  # a <span> attribute
+    return PAGE.substitute({k: html.escape(v, quote=True) for k, v in values.items()})
+
+
 @logger.inject_lambda_context(clear_state=True)
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
@@ -306,24 +328,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         )
         item = shop_tokens.get(shop)
 
-    key_status, secret_status = pey_setup.statuses(item)
-    shop_key = (item or {}).get("shopKey", {}).get("S", "")
-    values = {
-        "client_id": os.environ["SHOPIFY_CLIENT_ID"],
-        "app_bridge": APP_BRIDGE,
-        "polaris": POLARIS,
-        "webhook_url": f"https://{event['requestContext']['domainName']}/pey/webhooks/{shop_key}",
-        "key_status": key_status,
-        "key_none": pey_setup.KEY_NONE,
-        "key_tone": "neutral" if key_status == pey_setup.KEY_NONE else "success",
-        "secret_status": secret_status,
-        "secret_none": pey_setup.SECRET_NONE,
-        "secret_tone": "neutral" if secret_status == pey_setup.SECRET_NONE else "success",
-        # The stored status only: rendering the page never calls Pey (the page's script polls).
-        **{f"st_{k}": v for k, v in self_test.view_raw(item).items()},
-    }
-    values["st_badge_hidden"] = "" if values["st_status"] == "passed" else " hidden"  # a <span> attribute
-    body = PAGE.substitute({k: html.escape(v, quote=True) for k, v in values.items()})
+    body = render_page(item, event["requestContext"]["domainName"])
     return {
         "statusCode": 200,
         "headers": {

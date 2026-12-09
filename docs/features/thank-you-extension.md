@@ -46,6 +46,12 @@ Publishing needs the `network_access` request approved in the Dev Dashboard.
 no build-time environment for UI extensions, so a prod build changes that one line (to the prod stack's `ExtApiUrl`
 output) before `shopify app deploy`.
 
+**No screenshots, on purpose.** Checkout UI extensions render only inside Shopify's checkout, with Shopify's
+components and the store's branding; a local mock of that chrome would look real and not be. The table below is
+the honest picture: each row is one `screen.ts` result, unit-tested in `screen.test.ts`. A capture from a dev-store
+order comes once the extension is installed (`shopify app deploy`).
+
+<a id="copy-as-shipped"></a>
 **Copy as shipped (exact strings):**
 
 | State | Copy |

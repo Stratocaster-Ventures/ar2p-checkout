@@ -9,6 +9,21 @@
 The merchant installs the app from a custom install link, connects their own Pey key, sets up the manual payment
 method, proves it works with a $0.01 self-test, and then watches charges.
 
+## Screenshots
+
+Local renders, not captures from Shopify Admin: `scripts/screenshot_app_home.py` renders the real page
+(`app_home.render_page`) for fake `Shops` rows (shop `tienda-demo`, key ending `a1b2`, a placeholder host), loads
+Polaris web components from Shopify's CDN and replaces App Bridge with a two-line `window.shopify` stub (App Bridge
+runs only inside Admin). So there is no admin frame and no title bar (`s-page heading` shows there), and the buttons
+are not wired. Rerun the script after changing the page.
+
+| State | Image |
+|-------|-------|
+| 1. Nothing saved | ![Sin conectar](../img/admin-1-sin-conectar.png) |
+| 2. Key saved, not yet verified | ![Llave guardada](../img/admin-2-llave-guardada.png) |
+| 3. Key and webhook secret saved | ![Webhook listo](../img/admin-3-webhook-listo.png) |
+| 4. $0.01 self-test passed (key verified, *Conectado*) | ![Prueba completada](../img/admin-4-prueba-pagada.png) |
+
 ## Behavior
 
 **Install.** Managed installation. On `GET /app`, `verify_app_home_req` checks the ID token (HS256, `aud`,
