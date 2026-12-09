@@ -5,7 +5,7 @@ The app's part of the planning pack's `TESTING.md` (ported Dec 1, 2026). Techniq
 mandate tests live in the `ar2p` repo.
 
 Pey has no sandbox, so there are four layers: **unit**, **contract** (against `spec/pey-openapi.json`),
-**simulated end-to-end** (Pey simulator / Prism, DynamoDB Local or moto), and **live $0.01** (manual, Jose present).
+**simulated end-to-end** (Pey simulator / Prism, DynamoDB Local or moto), and **live $0.01** (manual, the maintainer present).
 CI never touches real money or `PEY_API_KEY`.
 
 Tooling: `pytest`, `pytest-asyncio`, `hypothesis`, `respx`, `moto[dynamodb,sqs]` or DynamoDB Local (`make up`,
@@ -59,10 +59,10 @@ twice.
 Local today: `scripts/e2e_shopify_webhooks.py` (PR #1) drives the webhook Lambda over HTTP with DynamoDB Local and an
 in-process moto server, and refuses to run if any boto3 endpoint resolves to `amazonaws.com`.
 
-## 4. Live $0.01 (Jose present; never in CI)
+## 4. Live $0.01 (the maintainer present; never in CI)
 
 Preconditions: CoDi enabled on the key and the receiving account `ACTIVE`; `PEY_API_KEY` in the shell only;
-`PEY_MAX_LIVE_AMOUNT=0.01`; `CODI_TEST_PHONE` set to Jose's own number (prose placeholder `55XXXXXXXX`).
+`PEY_MAX_LIVE_AMOUNT=0.01`; `CODI_TEST_PHONE` set to the maintainer's own number (prose placeholder `55XXXXXXXX`).
 
 | # | Step | Record |
 |---|------|--------|

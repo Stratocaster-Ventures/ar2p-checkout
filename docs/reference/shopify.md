@@ -212,7 +212,7 @@ Dec 1, 2026. PR #6 ships the shell page; the *Conecta pey* section (onboarding s
 
 - **Custom distribution = one store per app** (or one Plus organization). The distribution method **can't be
   changed** after you pick it.
-  - Dev store app: `AR2P Checkout Dev`, in Jose's org.
+  - Dev store app: `AR2P Checkout Dev`, in the maintainer's org.
   - Each pilot merchant gets its **own app instance** (`AR2P Checkout – {Tienda}`) with its own `client_id`, secret
     and `shopify.app.{pilot}.toml` (`shopify app config link`), all pointing at the same backend.
   - So the backend supports many apps (`AppCredentials` map `client_id → secret`, `Shops.clientId`). How a webhook
@@ -221,12 +221,12 @@ Dec 1, 2026. PR #6 ships the shell page; the *Conecta pey* section (onboarding s
 - **IP allowlist** (since Nov 20, 2026, for custom apps on stores outside your organization): allow AWS ASNs
   (AS16509, AS14618) and the deployment countries in Dev Dashboard → Settings → Manage IP allowlist. Failing requests
   get `403`. Test before inviting pilots.
-- Install link: Dev Dashboard → Distribution → *Manage custom install link* → store domain → Generate. Jose sends it;
+- Install link: Dev Dashboard → Distribution → *Manage custom install link* → store domain → Generate. The maintainer sends it;
   the agent never does.
 
 ## 10. Direct checkout in other channels (test S16)
 
 Shopify announced (Nov 11, 2026) Shopify-powered direct checkout inside a third-party AI assistant, on by default
 for eligible stores selling to several countries including Mexico. Unknown: whether it offers manual payment
-methods (Q-META). Jose tests it once (≤ 1 h). If "Pagar con CoDi (pey)" appears, the checkout path works unchanged;
+methods (Q-META). The maintainer tests it once (≤ 1 h). If "Pagar con CoDi (pey)" appears, the checkout path works unchanged;
 if not, record the finding and build nothing.

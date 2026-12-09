@@ -1,4 +1,4 @@
-# Dev app instance (Dev Dashboard org of jose@stratocaster.ventures), installed on ar2p-demo-mx.myshopify.com.
+# Dev app instance, installed on the dev store ar2p-demo-mx.myshopify.com.
 # client_id is public; the client secret lives only in Secrets Manager (/dev/ar2p-checkout/shopify-client-secret).
 client_id = "292507c2319d32618d719e9f38d893bf"
 name = "AR2P Checkout"

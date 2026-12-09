@@ -9,7 +9,7 @@ the **merchant's own** Pey key, and mark the order paid when Pey confirms. It al
 
 ```
 app/ar2p_checkout/   Lambda handlers and domain code (webhooks, charges FSM, worker, app home, ext API, UCP API)
-extensions/          Shopify checkout UI extension (Thank-you block), when it lands
+extensions/          Shopify checkout UI extension (Thank-you block, `thank-you-codi/`)
 infra/               CDK app, stack AR2PCheckoutApp-{stage}
 spec/                pinned pey-openapi.json
 docs/                the docs: start at docs/README.md
@@ -30,8 +30,10 @@ make secrets     gitleaks over the git history
 
 ## Critical rules
 
-- **Real money, no sandbox.** Never call `https://api.pey.mx` from tests, CI or a dev server. Live calls only via
-  the live-test script, 0.01 MXN, to `CODI_TEST_PHONE`, after Jose says "go live".
+- **Real money, no sandbox.** Never call `https://api.pey.mx` from tests, CI or a dev server. There is no standalone
+  live-test script: live calls happen only on a stack deployed with `-c peyLive=true` (ADR 010) or in prod, through
+  the app's $0.01 self-test or a dev-store order, at 0.01 MXN, to `CODI_TEST_PHONE`, after the maintainer says
+  "go live".
 - **Secrets.** Never print, log or commit Pey keys, `whsec_…` secrets, the Shopify client secret or tokens.
   Per-shop secrets are KMS-encrypted attributes in DynamoDB. Check env vars with `test -n`, never `env`.
 - **Phones.** No real number anywhere: tests `0000000000`, prose `55XXXXXXXX`, logs `55******78`.
@@ -46,7 +48,7 @@ make secrets     gitleaks over the git history
   shopify.dev `2026-10`; UCP `2026-08-25`. Unknowns → `docs/open-questions.md` with a safe default.
 - **Spanish** for merchant- and buyer-facing copy (exact strings in the feature docs). English for code.
 - **Don't name other companies' agentic or payment products.** Shopify, Pey, Banxico, AWS, UCP, AP2, MCP are fine.
-- **Git.** Branch + PR; never push to `main`, force-push or `--no-verify`. Jose merges.
+- **Git.** Branch + PR; never push to `main`, force-push or `--no-verify`. The maintainer merges.
 
 ## When you change X, update Y (in the same PR)
 

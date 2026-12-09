@@ -5,8 +5,8 @@ Status: accepted (Dec 1, 2026)
 ## Context
 
 Until Dec 1 the app was described by a planning pack one level up (`../docs/`, not a git repo). PRs couldn't update
-it, so every PR ended with "Jose, please copy this into the planning docs", and the docs drifted from the code
-(PR #1, #3 and #4 all list doc edits they couldn't make). A new agent session, or Jose months later, must be able to
+it, so every PR ended with "Maintainer, please copy this into the planning docs", and the docs drifted from the code
+(PR #1, #3 and #4 all list doc edits they couldn't make). A new agent session, or the maintainer months later, must be able to
 understand the app from the repo alone. The open core `ar2p` makes the same move with the same layout.
 
 ## Decision

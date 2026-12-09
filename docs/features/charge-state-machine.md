@@ -66,7 +66,7 @@ exactly once whatever order webhooks, polls, resends and retries arrive in.
 ## Open
 
 - UCP status for states §5 didn't list (`CREATED`, `PAID`, `SUPERSEDED`, `NEEDS_ATTENTION` → `complete_in_progress`;
-  `REFUNDED_MANUAL` → `canceled`): PR #3 defaults, awaiting Jose.
+  `REFUNDED_MANUAL` → `canceled`): PR #3 defaults, awaiting the maintainer.
 - Logging and metrics (`charge.paid`, `charge.needs_attention`, `paid_via`, `ChargeNeedsAttention`) belong to the
   handlers that call this package.
 - No `tests/conftest.py` guard against `PEY_API_KEY` yet (`.claude/rules/testing.md` asks for one).

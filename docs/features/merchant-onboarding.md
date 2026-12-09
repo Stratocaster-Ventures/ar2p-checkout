@@ -113,7 +113,7 @@ planned.
 | CoDi order before any key | Charge `FAILED` (`pey_not_configured`), no retry storm; later orders work, that one stays `FAILED` |
 | Self-test push never paid | `EXPIRED` after 390 s; in prod real amounts stay blocked (see *Prueba de $0.01*) |
 | Merchant names the manual method differently | Orders aren't detected until `manualMethodName` matches |
-| Store outside Jose's org | Needs the IP allowlist (Q-ALLOWLIST) and protected customer data approval (Q-PCD) |
+| Store outside the maintainer's org | Needs the IP allowlist (Q-ALLOWLIST) and protected customer data approval (Q-PCD) |
 | Token expired | Refresh with `refresh_token_exchanged_access_token` before the call |
 
 ## Acceptance criteria (install, PR #6)

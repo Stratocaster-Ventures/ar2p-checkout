@@ -42,4 +42,4 @@ Exposed for later wiring: `secrets_key`, `scheduler_role`, `schedule_group`, `sc
 policies, any `*` in an action).
 
 Not built (needs the worker): "worker errors > 0" and "stuck in `PAID` > 2 min" alarms; KMS and `ScheduleWriter`
-grants. After deploy: Jose subscribes to the alerts topic.
+grants. After deploy: the maintainer subscribes to the alerts topic.

@@ -19,7 +19,8 @@ Keeping them current is part of every PR: `.claude/rules/docs.md`.
 | Check what a PR owes beyond code | [conventions/definition-of-done.md](conventions/definition-of-done.md) |
 | Find an unknown or a known contradiction | [open-questions.md](open-questions.md) |
 | See why something is the way it is | [adr/](adr/) (template: [000-template.md](adr/000-template.md)) |
-| Run a spike | `docs/spikes/` (S2–S4 steps: `spikes/S02-S04-steps.md`, in PR #1) |
+| Run a spike, or see what was checked live | [spikes/S02-S04-steps.md](spikes/S02-S04-steps.md) (status table at the top), [S02](spikes/S02-install-token-exchange.md), [S04](spikes/S04-draft-orders.md) |
+| Know what a term means (Charge, numRef, shopKey, mark paid…) | [glossary.md](glossary.md) |
 
 Shared material lives in the `ar2p` repo's `docs/`: the Pey API reference, the `dev.ar2p.codi_push` protocol and the
 spending mandate, and the MCP server. Pey fields come only from `spec/pey-openapi.json` (pinned copy here) and that
@@ -34,6 +35,7 @@ adr/                 decisions, NNN-title.md
 features/            one doc per feature, from _template.md
 reference/           shopify.md, testing.md, runbook.md
 open-questions.md    unknowns with safe defaults; contradictions to resolve
+glossary.md          ubiquitous language: term, meaning, name in code, Spanish UI term
 conventions/         definition of done
 spikes/              SNN-*.md write-ups
 ```
