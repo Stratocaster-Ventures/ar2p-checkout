@@ -408,6 +408,20 @@ def test_page_shows_the_step_and_the_stored_status(ready: dict[str, Any]) -> Non
     body = call(test_app_home.document(id_token(ready["secret"])))["body"]
     assert "Prueba de $0.01" in body and "Enviar prueba de $0.01" in body
     assert 'data-status="pending"' in body and self_test.MSG_PENDING in body
+    assert '<span id="st-badge" hidden>' in body  # "Conectado" only once the test passes
+
+
+@respx.mock
+def test_page_shows_connected_after_the_test_passes(ready: dict[str, Any]) -> None:
+    respx.post(f"{PEY}/codi/pn").mock(return_value=PUSH_OK)
+    respx.get(f"{PEY}/transaction/txn-1").mock(return_value=paid())
+    start(ready)
+    assert status(ready)["json"]["status"] == "passed"
+
+    body = call(test_app_home.document(id_token(ready["secret"])))["body"]
+
+    assert '<span id="st-badge"><s-badge tone="success">Conectado</s-badge></span>' in body
+    assert 'data-status="passed"' in body
 
 
 @respx.mock

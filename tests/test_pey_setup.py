@@ -106,8 +106,9 @@ def test_page_shows_webhook_url_last4_and_saved_secret_only(installed: dict[str,
     body = call(document(id_token(installed["secret"])))["body"]
 
     assert f"https://abc123.execute-api.us-east-1.amazonaws.com/pey/webhooks/{shop_key}" in body
-    assert "portal.pey.mx → Desarrollador → ⚙ en tu API Key → URL del Webhook" in body
+    assert "portal.pey.mx → Desarrollador → ⚙ en tu llave → URL del Webhook" in body
     assert f"••••{key[-4:]}" in body and "Secreto guardado" in body
+    assert 'id="pey-key-status" tone="success"' in body and 'id="pey-whsec-status" tone="success"' in body
     assert key not in body and whsec not in body
 
 
