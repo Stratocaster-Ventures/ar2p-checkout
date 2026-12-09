@@ -294,10 +294,11 @@ Chosen at deploy time by context; switching is a redeploy.
 |---------|--------|--------|
 | none | The Pey client refuses the live API (fail closed). Keys are saved unverified | `pey_setup.pey_live()`, [ADR 010](../adr/010-live-pey-outside-prod-by-opt-in.md) |
 | `-c peyLive=true -c codiTestPhone=$CODI_TEST_PHONE` | Live Pey from dev: `PEY_LIVE=1`, cap `PEY_MAX_LIVE_AMOUNT=0.01`, only `CODI_TEST_PHONE` may be charged. Real money: only after the maintainer says "go live" | `pey_live_env`, ADR 010 |
-| `-c pey_base_url=https://…` | Simulator mode: a Pey double behind a tunnel. The worker sends the fake key `sim-key-not-real`, the only payer is the placeholder `0000000001`, no money moves | `pey_double_env`, `worker.pey_client`, [ADR 011](../adr/011-pey-double-gets-a-fake-key.md); simulator steps in `ar2p` `docs/reference/testing.md` §5b |
+| `-c pey_base_url=https://…` | Simulator mode: a Pey double, either hosted 24/7 by the platform stack (`ar2p` `-c peySim=true`; pass its outputs as `-c pey_base_url=<PeySimStoreUrl> -c peySimTokenSecretArn=<PeySimTokenSecretArn>`, `ar2p` ADR 010, `testing.md` §5c) or behind a tunnel (§5b). With `peySimTokenSecretArn`, the worker, app home and UCP API read the hosted double's token from Secrets Manager (`worker.sim_key`) and may read only that ARN; otherwise they send the fake key `sim-key-not-real`. Before going back to live Pey, tear down `peySim` on the platform first (its copy of the store's `whsec_` must go). The worker never sends the shop's key to a double, the only payer is the placeholder `0000000001`, no money moves | `pey_double_env`, `worker.pey_client`, [ADR 011](../adr/011-pey-double-gets-a-fake-key.md); simulator steps in `ar2p` `docs/reference/testing.md` §5b |
 
 Synth fails for `peyLive` without a 10-digit phone, for both options together, and for a `pey_base_url` that isn't
-https or points at a `pey.mx` host. Prod ignores both.
+https or points at a `pey.mx` host. It also fails for `peySimTokenSecretArn` without `pey_base_url` or that isn't a
+Secrets Manager ARN. Prod ignores all of them.
 
 ## 7. Metrics export (read-only)
 

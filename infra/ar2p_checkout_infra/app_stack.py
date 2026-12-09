@@ -59,7 +59,28 @@ def pey_double_env(node: Any, stage: str) -> dict[str, str]:
     if parts.scheme != "https" or (parts.hostname or "").rstrip(".").endswith("pey.mx"):
         raise ValueError("pey_base_url must be an https Pey double, never the live Pey API")
     # A double moves no money and gets a fake key, so the $0.01 live cap would only block demo-priced carts.
-    return {"PEY_BASE_URL": url, "CODI_TEST_PHONE": SIM_PHONE, "PEY_MAX_LIVE_AMOUNT": "1000000"}
+    env = {"PEY_BASE_URL": url, "CODI_TEST_PHONE": SIM_PHONE, "PEY_MAX_LIVE_AMOUNT": "1000000"}
+    if token := sim_token_arn(node, stage):
+        env["PEY_SIM_TOKEN_SECRET_ARN"] = token
+    return env
+
+
+def sim_token_arn(node: Any, stage: str) -> str:
+    """`-c peySimTokenSecretArn=…`: the hosted double's bearer token (`ar2p` ADR 010, its stack output
+    `PeySimTokenSecretArn`), read at runtime and sent instead of the fake key. Only with `pey_base_url`."""
+    arn = str(node.try_get_context("peySimTokenSecretArn") or "")
+    if not arn or stage == "prod":
+        return ""
+    if not node.try_get_context("pey_base_url"):
+        raise ValueError("peySimTokenSecretArn needs pey_base_url (the hosted double's PeySimStoreUrl)")
+    if not arn.startswith("arn:aws:secretsmanager:"):
+        raise ValueError("peySimTokenSecretArn must be a Secrets Manager secret ARN")
+    return arn
+
+
+def grant_sim_token(node: Any, stage: str, fn: lambda_.IFunction) -> None:
+    if arn := sim_token_arn(node, stage):
+        fn.add_to_role_policy(iam.PolicyStatement(actions=["secretsmanager:GetSecretValue"], resources=[arn]))
 
 
 class CheckoutAppStack(cdk.Stack):
@@ -372,7 +393,7 @@ class CheckoutAppStack(cdk.Stack):
         )
         cdk.CfnOutput(self, "ExtApiUrl", value=f"{api.api_endpoint}/ext/charges")
 
-        AppHome(
+        app_home = AppHome(
             self,
             "AppHome",
             stage=stage,
@@ -395,7 +416,8 @@ class CheckoutAppStack(cdk.Stack):
             log_group=_log_group,
             client_secret=client_secret,
         )
-        add_ucp_api(
+        grant_sim_token(self.node, stage, app_home.function)
+        ucp_fn = add_ucp_api(
             self,
             api=api,
             worker_env=worker_env,
@@ -403,6 +425,7 @@ class CheckoutAppStack(cdk.Stack):
             log_group=_log_group,
             client_secret=client_secret,
         )
+        grant_sim_token(self.node, stage, ucp_fn)
         self._ops_guards(stage, api, http_stage, alert_action)
 
     def _ops_guards(
@@ -519,6 +542,7 @@ class CheckoutAppStack(cdk.Stack):
             environment=worker_env,
             log_group=log_group("WorkerLogs"),
         )
+        grant_sim_token(self.node, stage, worker_fn)
         worker_fn.add_event_source(
             # One record per invocation: a push must never share the 60 s budget with other work (ADR 008).
             lambda_event_sources.SqsEventSource(jobs, batch_size=1, report_batch_item_failures=True)

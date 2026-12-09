@@ -477,6 +477,39 @@ def test_a_pey_double_on_dev_gets_only_the_simulator_phone(prod: Template) -> No
         assert "PEY_BASE_URL" not in env
 
 
+TOKEN_ARN = "arn:aws:secretsmanager:us-east-2:000000000000:secret:PeySimAccessToken-AbCdEf"
+
+
+def test_the_hosted_double_token_reaches_every_pey_function_by_arn() -> None:
+    t = synth("dev", pey_base_url="https://sim.example.test/store", peySimTokenSecretArn=TOKEN_ARN)
+    envs = _envs(t)
+    for handler in (*PEY_FUNCTIONS, "ar2p_checkout.ucp.api.handler"):
+        assert envs[handler]["PEY_SIM_TOKEN_SECRET_ARN"] == TOKEN_ARN
+    reads = [
+        res
+        for res in t.find_resources("AWS::IAM::Policy").values()
+        for st in res["Properties"]["PolicyDocument"]["Statement"]
+        if st["Action"] == "secretsmanager:GetSecretValue" and st["Resource"] == TOKEN_ARN
+    ]
+    assert len(reads) == len(PEY_FUNCTIONS) + 1  # each Pey caller, nobody else
+    assert (
+        "PEY_SIM_TOKEN_SECRET_ARN"
+        not in _envs(synth("dev", pey_base_url="https://s.example.test"))["ar2p_checkout.worker.handler"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("ctx", "match"),
+    [
+        ({"peySimTokenSecretArn": TOKEN_ARN}, "needs pey_base_url"),
+        ({"pey_base_url": "https://s.example.test", "peySimTokenSecretArn": "not-an-arn"}, "Secrets Manager"),
+    ],
+)
+def test_the_hosted_double_token_needs_a_double_and_an_arn(ctx: dict[str, str], match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        synth("dev", **ctx)
+
+
 @pytest.mark.parametrize("url", ["https://api.pey.mx", "http://sim.example.test"])
 def test_a_pey_double_must_be_https_and_never_live_pey(url: str) -> None:
     with pytest.raises(ValueError, match="never the live"):
