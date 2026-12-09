@@ -21,6 +21,21 @@ merchant's own account. The app never holds or routes anyone's money.
 **AI agents can buy from you too.** The app makes the store payable by AI shopping agents through the open AR2P
 protocol: the agent builds the order, and the shopper approves the same CoDi request in their bank app.
 
+## Cómo se ve
+
+The merchant's admin page, before connecting and after the $0.01 self-test passed (all four states:
+[merchant-onboarding.md](docs/features/merchant-onboarding.md#screenshots)):
+
+| Sin conectar | Prueba completada |
+|---|---|
+| ![Admin page, nothing connected](docs/img/admin-1-sin-conectar.png) | ![Admin page, key verified, webhook secret saved, self-test passed](docs/img/admin-4-prueba-pagada.png) |
+
+These are **local renders** of the page's real HTML (`app_home.render_page`) with fake data and Polaris web
+components from Shopify's CDN, outside Shopify Admin (no admin frame, no title bar), made by
+`scripts/screenshot_app_home.py`. The buyer's Thank-you block only renders inside Shopify checkout, so it has no
+screenshot here: its exact copy per state is in
+[thank-you-extension.md](docs/features/thank-you-extension.md#copy-as-shipped).
+
 ## For merchants
 
 Install from the custom install link you receive. Create the "Pagar con CoDi (pey)" manual payment method in
