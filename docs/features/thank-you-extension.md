@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Status** | Read-only block (states Requested / Paid / Expired / Failed) and `GET /ext/charges`: shipped (PR #16, Dec 8), deployed on dev; the storefront install waits on `shopify app deploy`. Needs-phone, resend and QR: planned. |
-| **Code** | `extensions/thank-you-codi/` (Preact, Shopify-hosted); `app/ar2p_checkout/ext_api.py` |
+| **Status** | Read-only block (states Requested / Paid / Expired / Failed) and `GET /ext/charges`: shipped (PR #16, Dec 8), deployed on dev; the storefront install waits on `shopify app deploy`. TypeScript, shop name, Preparando / refunded / unreachable states, "¿Qué es CoDi?" and vitest UI-state tests: in PR (feat/ui-polish), also waiting on `shopify app deploy`. Needs-phone, resend and QR: planned. |
+| **Code** | `extensions/thank-you-codi/` (Preact + TypeScript, Shopify-hosted: `src/ThankYou.tsx` renders, `src/screen.ts` maps the API answer to a UI state, `src/config.ts` holds the API URL); `app/ar2p_checkout/ext_api.py` |
 | **Related** | [reference/shopify.md §3](../reference/shopify.md#3-routes); [codi-checkout-payment.md](codi-checkout-payment.md); US-10 to US-15 |
 
 The buyer sees the CoDi request's live state right after placing the order: confirm a phone, "Revisa tu celular"
-with a countdown, resend, QR (P1), and "Pagado ✓".
+with a countdown, resend, QR (P1), and "Pagado".
 
 ## Shipped first: the read-only block (Dec 8)
 
@@ -25,10 +25,40 @@ only has to show its state. `GET /ext/charges?order_id=<order GID>` (`ext_api.py
   routes.
 
 The block polls every 3 s while `requested`, until `expiresAt` + 1 min (or 15 min with no expiry), and for up to
-60 s while `none`/`pending` (orders/create and the push may land after the page renders). It stops after 5
-consecutive errors, and otherwise renders nothing. Copy: "Revisa tu celular" with the amount and a countdown, "Pagado ✓", "La
-solicitud venció" and "No pudimos enviar la solicitud CoDi". The API URL is the dev stage's (a constant in
-`ThankYou.jsx`). Publishing needs the `network_access` request approved in the Dev Dashboard.
+60 s while `none`/`pending` (orders/create and the push may land after the page renders). After 5 consecutive
+errors it stops and, if it already knows this is a CoDi order, shows the "No pudimos consultar tu pago" banner.
+Publishing needs the `network_access` request approved in the Dev Dashboard.
+
+**What shows when** (`screen.ts`, exact strings in the table below):
+
+- `loading` (no answer yet) and `none` show **nothing**: the block renders on every Thank-you page and can't tell a
+  CoDi order from a card order until the API answers, so a card buyer never sees CoDi copy. For the same reason,
+  errors before the first CoDi answer stay silent.
+- `pending` shows one quiet subdued line, never an ask to approve.
+- The shop name comes from the Shop API (`shopify.shop.name`). An unknown status shows nothing.
+- "Pagado" is a success banner (the banner's own icon), with no text glyph. A paid state stays shown even if a later
+  poll fails.
+- **Not built, and why:** *Folio {last6}*: `GET /ext/charges` returns no reference (`ext_api.view`: status, amount,
+  expiry only), so the block shows none; it needs a backend field first. *Reenviar*: no resend endpoint exists yet
+  (`ext_api` is read-only), so there is no button.
+
+**API URL.** One constant, `API_URL` in `src/config.ts`, set to the dev stage's `ExtApiUrl`. Shopify CLI documents
+no build-time environment for UI extensions, so a prod build changes that one line (to the prod stack's `ExtApiUrl`
+output) before `shopify app deploy`.
+
+**Copy as shipped (exact strings):**
+
+| State | Copy |
+|-------|------|
+| `pending` | (subdued text) Preparando tu solicitud CoDi… |
+| `requested` | **Revisa tu celular** (info) · "Abre tu app bancaria y autoriza la solicitud de pago CoDi de **{Tienda}** por **{$total}**. Nadie mueve tu dinero sin tu aprobación." · "Vence en m:ss" · ¿Qué es CoDi? |
+| `paid` | **Pagado** (success) · "Recibimos tu pago CoDi por {$total}. Tu pedido ya está pagado." |
+| `checking` | **Estamos verificando tu pago** (info) · "La tienda revisará el estado de tu solicitud CoDi y te contactará si hace falta algo." |
+| `expired` | **La solicitud venció** (warning) · "No se realizó ningún cargo. Contacta a la tienda para recibir una nueva solicitud." |
+| `failed` | **No pudimos enviar la solicitud CoDi** (critical) · "Verifica tu número o activa CoDi en tu app bancaria, y contacta a la tienda." · ¿Qué es CoDi? |
+| `refunded` | **Pago devuelto** (info) · "La tienda registró la devolución de tu pago CoDi por {$total}. Si tienes dudas, contáctala." |
+| 5 errors in a row (known CoDi order, not paid) | **No pudimos consultar tu pago** (warning) · "Revisa tu app bancaria o contacta a la tienda." |
+| Help (`s-details`, collapsed) | ¿Qué es CoDi? · "Pagos digitales de Banco de México, sin comisión, desde tu app bancaria." |
 
 ## Behavior (full design)
 
@@ -55,7 +85,7 @@ requests it, and the exact amount.
 |-------|------|
 | Needs phone | **Paga con CoDi** · "Te enviaremos una solicitud de pago CoDi de **{Tienda}** por **${total}**." Field: "Celular registrado en CoDi (10 dígitos)" · Button **Enviar solicitud** |
 | Requested | **Revisa tu celular** · "Abre tu app bancaria y autoriza la solicitud de pago CoDi de **{Tienda}** por **${total}**." · Countdown "Vence en 5:42" · Link "¿No te llegó? Reenviar" (after 60 s) · Link "Pagar con QR" (desktop, P1) |
-| Paid | **Pagado ✓** · "Recibimos tu pago CoDi. Folio {codiId-last6}." |
+| Paid | **Pagado** · "Recibimos tu pago CoDi. Folio {codiId-last6}." (the folio needs a reference field in `GET /ext/charges` first) |
 | Expired | **La solicitud venció** · "No se realizó ningún cargo." · Button **Reenviar solicitud** |
 | Failed | "No pudimos enviar la solicitud CoDi. Verifica tu número o activa CoDi en tu app bancaria." |
 | Help (collapsible) | "¿Qué es CoDi? Pagos digitales de Banco de México, sin comisión, desde tu app bancaria." |
@@ -75,5 +105,10 @@ components `2026-10` have no QR component, render a PNG (`generateImage: true`, 
 
 ## Tests
 
-Planned: session-token verification (valid, wrong `dest`, expired); each server-side limit; resend cooldown; CORS
-header; extension UI states (vitest) with screenshots in the PR.
+- `extensions/thank-you-codi/src/screen.test.ts` (vitest, `npm test`; CI job `extension` also runs
+  `npm run typecheck`): one test per UI state: `loading`/`none` show nothing (even after errors), `pending` quiet
+  line, `requested` with the shop and amount in bold plus countdown and help, no expiry → no countdown, past
+  expiry → 0:00, `paid` without a glyph, `checking`, `expired`, `failed`, `refunded`, the unreachable banner, paid
+  stays paid after errors, unknown status → nothing.
+- Planned: session-token verification (valid, wrong `dest`, expired); each server-side limit; resend cooldown; CORS
+  header; screenshots in the PR.

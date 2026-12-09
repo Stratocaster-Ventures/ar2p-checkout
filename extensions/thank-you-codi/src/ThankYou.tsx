@@ -2,8 +2,10 @@ import '@shopify/ui-extensions/preact';
 import {render} from 'preact';
 import {useEffect, useState} from 'preact/hooks';
 
-// The app's API (dev stage). Read-only: it reports the order's CoDi state and never sends a request.
-const API = 'https://jc03e77qk5.execute-api.us-east-2.amazonaws.com/ext/charges';
+import {API_URL} from './config';
+import {HELP_SUMMARY, HELP_TEXT, screen, type ChargeView, type Part} from './screen';
+
+// Read-only: GET /ext/charges reports the order's CoDi state and never sends a request.
 const POLL_MS = 3000;
 const FIND_FOR_MS = 60000; // orders/create (and the push) may land a little after this page renders
 const MAX_MS = 15 * 60 * 1000; // hard stop when the request has no expiry
@@ -13,31 +15,38 @@ export default function extension() {
   render(<CodiStatus />, document.body);
 }
 
-function money(centavos) {
-  return new Intl.NumberFormat('es-MX', {style: 'currency', currency: 'MXN'}).format(centavos / 100);
+function Body({parts}: {parts: Part[]}) {
+  return (
+    <s-text>
+      {parts.map((p) => (typeof p === 'string' ? p : <s-text type="strong">{p.strong}</s-text>))}
+    </s-text>
+  );
 }
 
 function CodiStatus() {
   const orderId = shopify.orderConfirmation.value?.order?.id;
-  const [view, setView] = useState({status: 'loading', amountCentavos: 0, expiresAt: ''});
+  const shopName = shopify.shop.name;
+  const [view, setView] = useState<ChargeView>({status: 'loading'});
+  const [unreachable, setUnreachable] = useState(false);
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
     if (!orderId) return undefined;
     const started = Date.now();
-    let timer = setTimeout(() => {}, 0);
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
     let errors = 0;
     async function poll() {
       try {
         const token = await shopify.sessionToken.get();
-        const res = await fetch(`${API}?order_id=${encodeURIComponent(orderId)}`, {
+        const res = await fetch(`${API_URL}?order_id=${encodeURIComponent(orderId!)}`, {
           headers: {Authorization: `Bearer ${token}`},
         });
         if (!res.ok) throw new Error(String(res.status));
-        const body = await res.json();
+        const body: ChargeView = await res.json();
         if (stopped) return;
         errors = 0;
+        setUnreachable(false);
         setView(body);
         const elapsed = Date.now() - started;
         const until = body.expiresAt ? Date.parse(body.expiresAt) + 60000 : started + MAX_MS;
@@ -45,8 +54,10 @@ function CodiStatus() {
         const live = body.status === 'requested' ? Date.now() < until : waiting && elapsed < FIND_FOR_MS;
         if (live) timer = setTimeout(poll, POLL_MS);
       } catch (_) {
+        if (stopped) return;
         errors += 1;
-        if (!stopped && errors < MAX_ERRORS) timer = setTimeout(poll, POLL_MS * 2);
+        if (errors < MAX_ERRORS) timer = setTimeout(poll, POLL_MS * 2);
+        else setUnreachable(true);
       }
     }
     poll();
@@ -62,52 +73,21 @@ function CodiStatus() {
     return () => clearInterval(t);
   }, [view.status]);
 
-  const amount = view.amountCentavos ? money(view.amountCentavos) : '';
-  if (view.status === 'requested') {
-    const left = view.expiresAt ? Math.max(0, Math.round((Date.parse(view.expiresAt) - now) / 1000)) : null;
-    return (
-      <s-banner tone="info" heading="Revisa tu celular">
-        <s-stack gap="small-200">
-          <s-text>
-            Abre tu app bancaria y autoriza la solicitud de pago CoDi por {amount}. Nadie mueve tu dinero sin tu
-            aprobación.
-          </s-text>
-          {left !== null && (
-            <s-text color="subdued">
-              Vence en {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}
-            </s-text>
-          )}
-        </s-stack>
-      </s-banner>
-    );
-  }
-  if (view.status === 'paid') {
-    return (
-      <s-banner tone="success" heading="Pagado ✓">
-        <s-text>Recibimos tu pago CoDi por {amount}. Tu pedido ya está pagado.</s-text>
-      </s-banner>
-    );
-  }
-  if (view.status === 'checking') {
-    return (
-      <s-banner tone="info" heading="Estamos verificando tu pago">
-        <s-text>La tienda revisará el estado de tu solicitud CoDi y te contactará si hace falta algo.</s-text>
-      </s-banner>
-    );
-  }
-  if (view.status === 'expired') {
-    return (
-      <s-banner tone="warning" heading="La solicitud venció">
-        <s-text>No se realizó ningún cargo. Contacta a la tienda para recibir una nueva solicitud.</s-text>
-      </s-banner>
-    );
-  }
-  if (view.status === 'failed') {
-    return (
-      <s-banner tone="critical" heading="No pudimos enviar la solicitud CoDi">
-        <s-text>Verifica tu número o activa CoDi en tu app bancaria, y contacta a la tienda.</s-text>
-      </s-banner>
-    );
-  }
-  return null; // loading, pending (not sent yet), not a CoDi order: show nothing rather than a wrong state
+  const s = screen(view, {shopName, now, unreachable});
+  if (s === null) return null;
+  if (s.kind === 'quiet') return <s-text color="subdued">{s.text}</s-text>;
+  return (
+    <s-banner tone={s.tone} heading={s.heading}>
+      <s-stack gap="small-200">
+        <Body parts={s.body} />
+        {s.countdown && <s-text color="subdued">{s.countdown}</s-text>}
+        {s.help && (
+          <s-details>
+            <s-summary>{HELP_SUMMARY}</s-summary>
+            <s-text>{HELP_TEXT}</s-text>
+          </s-details>
+        )}
+      </s-stack>
+    </s-banner>
+  );
 }

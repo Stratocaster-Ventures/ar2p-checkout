@@ -42,6 +42,22 @@ jobs:
       - run: make test
       - run: make synth
 
+  extension:
+    # The Thank-you block (Preact/TS, built and hosted by Shopify): types and UI-state tests. Never deploys.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: extensions/thank-you-codi
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
+
   secrets:
     runs-on: ubuntu-latest
     permissions:
