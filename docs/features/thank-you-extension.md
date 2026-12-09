@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Read-only block (states Requested / Paid / Expired / Failed) and `GET /ext/charges`: shipped (PR #16, Dec 8), deployed on dev; the storefront install waits on `shopify app deploy`. TypeScript, shop name, Preparando / refunded / unreachable states, "¿Qué es CoDi?" and vitest UI-state tests: in PR (feat/ui-polish), also waiting on `shopify app deploy`. Needs-phone, resend and QR: planned. |
+| **Status** | Read-only block (states Requested / Paid / Expired / Failed) and `GET /ext/charges`: shipped (PR #16, Dec 8), deployed on dev; the storefront install waits on `shopify app deploy`. TypeScript, shop name, Preparando / refunded / unreachable states, "¿Qué es CoDi?" and vitest UI-state tests: shipped (PR #30, Dec 8), also waiting on `shopify app deploy`. Needs-phone, resend and QR: planned. |
 | **Code** | `extensions/thank-you-codi/` (Preact + TypeScript, Shopify-hosted: `src/ThankYou.tsx` renders, `src/screen.ts` maps the API answer to a UI state, `src/config.ts` holds the API URL); `app/ar2p_checkout/ext_api.py` |
 | **Related** | [reference/shopify.md §3](../reference/shopify.md#3-routes); [codi-checkout-payment.md](codi-checkout-payment.md); US-10 to US-15 |
 
