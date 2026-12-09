@@ -373,3 +373,22 @@ def test_compliance_jobs_reach_gdpr_and_a_data_request_is_alarmed(
                               ExpressionAttributeValues={":u": "UNINSTALLED"})  # fmt: skip
     assert worker.handler({"Records": [_record(shop_redact)]}, CTX) == {"batchItemFailures": []}
     assert w.repo.head(SHOP, "1001") is None
+
+
+def test_the_hosted_double_gets_its_stage_token_never_the_shops_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`ar2p` ADR 010: the hosted double refuses the public fake key, so the worker sends the stage token
+    from Secrets Manager; still never the merchant's key."""
+    from moto import mock_aws
+
+    shop = shop_from_item(shop_item(), plain_decrypt)
+    monkeypatch.setenv("STAGE", "dev")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    monkeypatch.setenv("PEY_BASE_URL", "https://sim.example.test/store")
+    with mock_aws():
+        arn = boto3.client("secretsmanager").create_secret(Name="t", SecretString="sim-token-not-real")["ARN"]
+        monkeypatch.setenv("PEY_SIM_TOKEN_SECRET_ARN", arn)
+        worker._secret_string.cache_clear()
+        client = worker.pey_client(shop)
+    assert client._http.headers["Authorization"] == "Bearer sim-token-not-real"
+    client.close()
+    worker._secret_string.cache_clear()

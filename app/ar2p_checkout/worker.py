@@ -44,13 +44,26 @@ def pey_client(shop: Shop) -> PeyClient:
     test_phone = os.environ.get("CODI_TEST_PHONE")
     double = stage != "prod" and "PEY_BASE_URL" in os.environ
     return PeyClient(
-        SecretStr(SIM_KEY) if double else shop.secret("peyApiKey"),  # a Pey double never sees the real key
+        sim_key() if double else shop.secret("peyApiKey"),  # a Pey double never sees the real key
         base_url=os.environ.get("PEY_BASE_URL", LIVE_BASE_URL),
         live=pey_setup.pey_live(),
         stage=stage,
         max_live_amount=Decimal(os.environ.get("PEY_MAX_LIVE_AMOUNT", "0.01")),
         allowed_phones={test_phone} if test_phone and stage != "prod" else None,
     )
+
+
+def sim_key() -> SecretStr:
+    """The bearer for a Pey double: the hosted double's stage token (`ar2p` ADR 010) when
+    `PEY_SIM_TOKEN_SECRET_ARN` is set, else the fake key a local or tunnelled double accepts."""
+    arn = os.environ.get("PEY_SIM_TOKEN_SECRET_ARN")
+    return SecretStr(_secret_string(arn)) if arn else SecretStr(SIM_KEY)
+
+
+@cache
+def _secret_string(arn: str) -> str:  # once per container
+    sm = boto3.client("secretsmanager", config=_AWS_CONFIG)
+    return str(sm.get_secret_value(SecretId=arn)["SecretString"])
 
 
 def shopify_token(shop: Shop) -> SecretStr:
