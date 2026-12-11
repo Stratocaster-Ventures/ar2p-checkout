@@ -32,7 +32,7 @@ def _no_real_aws(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def create_tables(ddb: Any, prefix: str) -> tuple[str, str]:
-    """Charges and Shops as in ARCHITECTURE.md §7.1, GSIs included so key-type mistakes fail the write."""
+    """Charges and Shops as in docs/architecture.md §7, GSIs included so key-type mistakes fail the write."""
     charges, shops = f"{prefix}-Charges", f"{prefix}-Shops"
     s = "S"
     ddb.create_table(

@@ -1,4 +1,4 @@
-"""DynamoDB persistence for Charges (ARCHITECTURE.md §5, §6, §7.1).
+"""DynamoDB persistence for Charges (docs/architecture.md §5, §6, §7).
 
 Every transition is a conditional update on `state` + `version`: of two writers racing from the same read,
 exactly one wins and the other gets `ConcurrentUpdate` (re-read and retry; a retried duplicate is a no-op).

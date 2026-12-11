@@ -79,7 +79,7 @@ sequenceDiagram
 ```
 
 Run it yourself, offline (DynamoDB Local, the `ar2p` Pey simulator, a mocked Shopify Admin; no AWS account, no
-real Pey, no real money). It needs a checkout of the `ar2p` repo and Docker:
+real Pey, no real money). It needs a checkout of the [`ar2p` repo](https://github.com/JoseCToscano/ar2p) and Docker:
 
 ```sh
 make up                                   # DynamoDB Local on :8000
@@ -105,10 +105,19 @@ Planned, not built yet (each feature doc's **Status** row is the source of truth
 ## For developers
 
 ```sh
+git clone https://github.com/JoseCToscano/ar2p ../ar2p   # the Pey client, webhooks and simulator live there
+make ar2p-link AR2P=../ar2p   # symlinks vendor/ar2p and syncs the `ar2p` dependency group
 make install   # needs uv, lefthook, gitleaks, Node 22 (for the CDK CLI), Docker
 make check     # lint, types, tests, cdk synth (the gate before every PR)
 make up        # DynamoDB Local + Pey API mock (never the live Pey API)
 ```
+
+`make ar2p-link` is required for `make check`: `cdk synth` bundles the `ar2p` library into the Lambda code and
+stops with "vendor/ar2p is missing" without it. The `ar2p` library isn't on PyPI yet ([ADR 007](docs/adr/007-ar2p-local-path-dependency.md)),
+so this repo links a local checkout instead. Without the link, the money-path tests (`tests/payment/`, `tests/ucp/`,
+the self-test and part of the Pey setup tests) **skip** via `pytest.importorskip("ar2p.pey")` rather than fail, so
+a green local `make test` without the link has not run them. CI always links `ar2p` and fails the run if it is missing
+(`tests/conftest.py`).
 
 Start at [docs/README.md](docs/README.md). Terms: [docs/glossary.md](docs/glossary.md). Agents: [CLAUDE.md](CLAUDE.md). Stack: Python 3.12 on AWS Lambda,
 API Gateway, DynamoDB, SQS and EventBridge Scheduler, deployed with AWS CDK; the Thank-you block is a Shopify checkout

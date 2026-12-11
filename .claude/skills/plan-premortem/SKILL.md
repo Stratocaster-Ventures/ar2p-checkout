@@ -48,7 +48,7 @@ the input (a plan), the framing (failure stories) and the output.
 4. **Apply accepted edits to the plan**, each in the task it names, so execution picks them up. The plan should end
    with the top 5 causes and a mitigation or test for each (CLAUDE.md §2.5).
 5. **Surface product decisions to Jose** (block vs. warn, which shops get it first, cap values) with options and
-   trade-offs. Don't decide them yourself. If Jose isn't around, write them to `docs/drafts/JOSE_TODO.md`.
+   trade-offs. Don't decide them yourself. If Jose isn't around, list them under "Needs the maintainer" in the PR description.
 
 ## Subagent brief
 

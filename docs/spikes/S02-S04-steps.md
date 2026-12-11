@@ -31,17 +31,17 @@ of shell history.
    - Currency MXN.
    - 2–3 products priced from $1 to $649.
    - Settings → Payments → Manual payment methods → *Create custom payment method* named exactly
-     `Pagar con CoDi (pey)`, with the details and instructions from `SHOPIFY_APP.md` §4.
+     `Pagar con CoDi (pey)`, with the details and instructions from [`docs/reference/shopify.md`](../reference/shopify.md) §4.
    - Settings → Checkout → phone **required**.
 5. In the repo root (a fresh branch, e.g. `chore/shopify-app-config`), run `shopify app config link` and pick
    `AR2P Checkout Dev`. It writes `shopify.app.toml` (or `shopify.app.<name>.toml`).
-6. Edit the generated TOML to match `SHOPIFY_APP.md` §2:
+6. Edit the generated TOML to match [`docs/reference/shopify.md`](../reference/shopify.md) §2:
    - `[access_scopes] scopes = "read_orders,write_orders,read_products,write_draft_orders,read_shipping"`
    - `[webhooks] api_version = "2026-10"`
    - Point **all** subscriptions (including `compliance_topics`) at `https://<api-id>.execute-api.<region>.amazonaws.com/shopify/webhooks`
      (the `ShopifyWebhooksUrl` output from step S2.2; fill it in after that deploy). One route handles every topic.
 7. Run `shopify app config validate`. Fix any key the CLI rejects, and note the fix in the S2 write-up so
-   `SHOPIFY_APP.md` §2 can be updated.
+   `docs/reference/shopify.md` §2 can be updated.
 
 ## S2: `shopifyapp` on Lambda, webhook HMAC (this PR's half)
 
@@ -141,5 +141,5 @@ half when its PR lands. This part proves webhook intake against real Shopify sig
 
 ## After the spikes
 
-- Update `../docs/OPEN_QUESTIONS.md` rows Q-SHOP-MANUAL, Q-DRAFT and Q-PCD with what you found.
-- Update `SHOPIFY_APP.md` §2 if the TOML keys differed, and §5 if the draft-order flow changes.
+- Update [`docs/open-questions.md`](../open-questions.md) rows Q-SHOP-MANUAL, Q-DRAFT and Q-PCD with what you found.
+- Update `docs/reference/shopify.md` §2 if the TOML keys differed, and §5 if the draft-order flow changes.

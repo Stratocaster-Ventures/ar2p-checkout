@@ -17,7 +17,7 @@ the right CSP, and forget the shop on `app/uninstalled`? Does `2026-10` hand out
 
 | Claim | How |
 |-------|-----|
-| `shopifyapp` 1.1.0 covers ID-token verify, token exchange, refresh and the patch-ID-token page | Read the installed package: `ShopifyApp.verify_app_home_req`, `exchange_using_token_exchange`, `refresh_token_exchanged_access_token`, `app_home_patch_id_token`. The module-level names are `token_exchange` / `refresh_access_token`, not the ones `SHOPIFY_APP.md` lists. |
+| `shopifyapp` 1.1.0 covers ID-token verify, token exchange, refresh and the patch-ID-token page | Read the installed package: `ShopifyApp.verify_app_home_req`, `exchange_using_token_exchange`, `refresh_token_exchanged_access_token`, `app_home_patch_id_token`. The module-level names are `token_exchange` / `refresh_access_token`, not the ones the original plan listed. |
 | What `verify_app_home_req` checks | Source: HS256 only (so `alg: none` fails), 10 s leeway on `exp`/`nbf`, `aud` = client id. It does **not** require `exp`/`nbf`, compare `iss` with `dest`, check `dest` is a myshopify domain, or compare the `shop` query param. `app_home.py` adds those four. |
 | ID-token rules | shopify.dev "ID tokens" (Dec 1): HS256 with the client secret; `exp` future, `nbf` past, `aud` = client id, `iss` and `dest` hostnames match; 401 before calling the token endpoint. Tokens live 1 minute. |
 | Token exchange request | shopify.dev "Access tokens": `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, `subject_token_type=…:id_token`, `requested_token_type=urn:shopify:params:oauth:token-type:offline-access-token`, `expiring=1`. Test `test_first_load_exchanges_and_stores_encrypted_expiring_token` asserts the body. |
