@@ -51,6 +51,6 @@ Read it as a lookup table: find the row for what you changed, do what it owes.
 ## Un-CI-able work belongs in the PR body
 
 Creating or rotating a secret, `cdk deploy`, Shopify dashboard settings, a live $0.01 run: name them under "Needs a
-human after merge" so the maintainer sees what's still owed. Deliberately deferred work goes in `docs/open-questions.md` or
-`docs/drafts/JOSE_TODO.md` with enough context to act on later. A decision that is written down is a decision; one
+human after merge" so the maintainer sees what's still owed. Deliberately deferred work goes in `docs/open-questions.md`
+with enough context to act on later. A decision that is written down is a decision; one
 that is only remembered is a bug.

@@ -1,4 +1,4 @@
-"""Charge state machine (ARCHITECTURE.md §5). Pure: no I/O, no clock; callers pass `now`."""
+"""Charge state machine (docs/architecture.md §5). Pure: no I/O, no clock; callers pass `now`."""
 
 from __future__ import annotations
 
@@ -24,8 +24,9 @@ class State(StrEnum):
 class Event(StrEnum):
     PUSH_ACCEPTED = "PUSH_ACCEPTED"  # POST /codi/pn 200
     PUSH_REJECTED = "PUSH_REJECTED"  # Pey 4xx
-    # Only a clean 429/503 (Pey rejected the request; PEY_API.md §11). A timeout, reset or other 5xx is
-    # `PeyOutcomeUnknown` in the Pey client: no event, the charge stays CREATED and must not be re-pushed.
+    # Only a clean 429/503 (Pey rejected the request; ar2p's docs/reference/pey-api.md §11). A timeout,
+    # reset or other 5xx is `PeyOutcomeUnknown` in the Pey client: no event, the charge stays CREATED and
+    # must not be re-pushed.
     PUSH_RETRYABLE = "PUSH_RETRYABLE"
     # `PeyOutcomeUnknown`, or a worker that died mid-push (push-intent lease ran out): the push may have
     # reached the buyer, so never push again; a human looks at it (ADR 005, ADR 008).

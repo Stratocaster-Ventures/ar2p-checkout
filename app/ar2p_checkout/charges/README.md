@@ -1,7 +1,8 @@
 # `ar2p_checkout.charges`
 
 The Charge state machine (`fsm.py`, pure, no I/O, no clock) and its DynamoDB repository (`repository.py`).
-The spec is `docs/ARCHITECTURE.md` §5 (states and rules), §6 (money, numRef) and §7.1 (`Charges`, `Shops`).
+The spec is [`docs/architecture.md`](../../../docs/architecture.md) §5 (states and rules), §6 (money, numRef) and §7
+(`Charges`, `Shops`).
 
 One **Charge** = one Pey payment request. An order can have several charges over time (resends), but at most one
 is `REQUESTED` at a time and at most one marks the order paid.
@@ -34,7 +35,7 @@ Edges the §5 rules add to the diagram:
   request it answered with a 5xx. The money moved, but an unconfirmed request is never marked paid automatically.
   So FAILED is not terminal.
 
-`PUSH_RETRYABLE` is only for a clean 429/503, where Pey rejected the request (`PEY_API.md` §11). The full table is
+`PUSH_RETRYABLE` is only for a clean 429/503, where Pey rejected the request (`ar2p`'s `docs/reference/pey-api.md` §11). The full table is
 `fsm.TRANSITIONS`.
 
 ## Public API

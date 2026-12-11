@@ -107,7 +107,7 @@ class CheckoutAppStack(cdk.Stack):
             ttl: str | None = None,
             gsis: dict[str, tuple[str, ...]] | None = None,
         ) -> dynamodb.TableV2:
-            """On-demand; PITR + RETAIN on prod only (ARCHITECTURE.md §7, §8). Key attributes are strings."""
+            """On-demand; PITR + RETAIN on prod only (docs/architecture.md §7, §8). Keys are strings."""
 
             def attr(name: str) -> dynamodb.Attribute:
                 return dynamodb.Attribute(name=name, type=dynamodb.AttributeType.STRING)

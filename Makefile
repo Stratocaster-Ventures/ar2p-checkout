@@ -41,7 +41,8 @@ down:
 	docker compose down
 
 # Link a local `ar2p` checkout that has the Pey client + webhooks (ADR 007). AR2P=/path/to/ar2p/repo
+# abspath: a relative AR2P (../ar2p) would otherwise make a symlink relative to vendor/ that points nowhere.
 ar2p-link:
 	@test -f "$(AR2P)/packages/py/ar2p/pyproject.toml" || (echo "set AR2P=/path/to/ar2p checkout" && exit 1)
-	mkdir -p vendor && ln -sfn "$(AR2P)/packages/py/ar2p" vendor/ar2p
+	mkdir -p vendor && ln -sfn "$(abspath $(AR2P))/packages/py/ar2p" vendor/ar2p
 	uv sync --all-packages --frozen --group ar2p
