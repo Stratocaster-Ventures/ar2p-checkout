@@ -45,7 +45,7 @@ As a merchant, I run a $0.01 self-test before real sales.
 - Given my key doesn't have CoDi enabled, then the test fails with a clear message before any buyer is affected.
 - Given the self-test hasn't passed, then real amounts aren't charged for my shop.
 
-**US-07 Make my store visible to AI agents** · [merchant-onboarding](features/merchant-onboarding.md) · in PR (feat/agents-md-step)
+**US-07 Make my store visible to AI agents** · [merchant-onboarding](features/merchant-onboarding.md) · in PR #36
 As a merchant, I tell AI agents my store takes CoDi, so a shopper's agent can buy from me with nothing installed.
 - Given section *4 · Hazte visible para agentes*, then I see a ready `agents.md.liquid` for my store (Shopify's
   default agent instructions plus a "Pagar con CoDi (AR2P)" section), a Copiar button and three steps to add it to my
