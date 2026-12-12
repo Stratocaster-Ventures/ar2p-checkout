@@ -2,12 +2,14 @@
 
 | | |
 |---|---|
-| **Status** | Install by token exchange, app home skeleton, token refresh and `app/uninstalled`: shipped (PR #6, 2026-12-01). *Conecta pey* (wizard steps 1–2: Pey key + webhook secret): shipped (PR #12, 2026-12-02). *Prueba de $0.01* (step 5: `GET`/`POST /app/api/self-test`, prod gate on real amounts): shipped (PR #22, 2026-12-08). Three numbered sections (1 · Conecta tu llave, 2 · Webhook, 3 · Prueba de $0.01) with a Copiar button and success badges: in PR (feat/ui-polish). UI standard (shared self-test labels and tones, spinner while waiting, done steps fold behind one tertiary button, one primary action per step, "$0.01 MXN"): in PR (feat/ui-standard-shopify). *4 · Hazte visible para agentes* (`agents.md.liquid` generator, `GET /app/api/agents-md`): in PR #36. Wizard steps 3, 4, 6, progress bar, Cobros, Requieren atención and Ajustes pages: planned. |
+| **Status** | Install by token exchange, app home skeleton, token refresh and `app/uninstalled`: shipped (PR #6, 2026-12-01). *Conecta pey* (wizard steps 1–2: Pey key + webhook secret): shipped (PR #12, 2026-12-02). *Prueba de $0.01* (step 5: `GET`/`POST /app/api/self-test`, prod gate on real amounts): shipped (PR #22, 2026-12-08). Numbered sections with a Copiar button and success badges: shipped (PR #30, 2026-12-08). UI standard (shared self-test labels and tones, spinner while waiting, done steps fold behind one tertiary button, one primary action per step, "$0.01 MXN"): shipped (PR #35, 2026-12-12). *4 · Hazte visible para agentes* (`agents.md.liquid` generator, `GET /app/api/agents-md`): shipped (PR #36, 2026-12-12). The app home now has four steps: 1 · Conecta tu llave, 2 · Webhook, 3 · Prueba de $0.01, 4 · Hazte visible para agentes. Wizard steps 3, 4, 6, progress bar, Cobros, Requieren atención and Ajustes pages: planned. |
 | **Code** | `app/ar2p_checkout/app_home.py` (`GET /app*`, `POST /app/api/pey`, `GET /auth/patch-id-token`), `app/ar2p_checkout/pey_setup.py` (validate, live key check, encrypted save), `app/ar2p_checkout/self_test.py` (step 5; gate in `payment.self_test_blocks`), `app/ar2p_checkout/agents_md.py` (section 4: template, merge, check), `app/ar2p_checkout/shop_tokens.py` (install, refresh, uninstall writes), `app/ar2p_checkout/shopify_webhooks.py` (`app/uninstalled`); spike [S02](../spikes/S02-install-token-exchange.md); other pages planned |
 | **Related** | [reference/shopify.md §1, §3, §8, §9](../reference/shopify.md); [ADR 002](../adr/002-each-merchant-uses-its-own-pey-key.md); US-01 to US-07, US-30; [ADR 013](../adr/013-agents-md-delivery.md); Q-AGENTS-MD-B, Q-AGENTS-MD-CACHE; Q-SHOP-MANUAL, Q-PCD, Q-ALLOWLIST, Q-SHOP-MULTIAPP-HMAC, Q-UNINSTALL-SKEW, Q-CLIENT-ID-CONFIG, Q-EXCHANGE-429, Q-REFRESH-ROTATION, Q-PEY-KEY-FORMAT, Q-PEY-NOT-CONFIGURED-RESEND; [ADR 010](../adr/010-live-pey-outside-prod-by-opt-in.md) |
 
 The merchant installs the app from a custom install link, connects their own Pey key, sets up the manual payment
-method, proves it works with a $0.01 self-test, and then watches charges.
+method, proves it works with a $0.01 self-test, publishes a CoDi section in the store's `agents.md`, and then
+watches charges. The merchant-facing guide (requirements, install link, the four steps, troubleshooting) is the
+[README](../../README.md#for-merchants).
 
 ## Screenshots
 
