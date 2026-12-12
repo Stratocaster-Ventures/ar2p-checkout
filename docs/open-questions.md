@@ -38,6 +38,8 @@ answered, so nothing blocks. "J" = the maintainer, "A" = coding agent. IDs match
 | Q-UCP-CATALOG-SCHEMAS | `common/types/price_range.json` 404s on ucp.dev, so catalog responses can't be fully schema-validated offline | Recheck ucp.dev | Shape per the catalog search spec page |
 | Q-UCP-RATE | Protocol §1.7 step 4: a per-phone rate limit (3 per 10 min) | J | Not implemented |
 | Q-UCP-LATE-BOTH | A resend after expiry can leave both requests payable (pre-existing FSM rule). The second payment → NEEDS_ATTENTION and a manual refund. Look up the old transaction before resending? | J | No lookup |
+| Q-AGENTS-MD-B | Would Shopify grant `write_themes` + the theme-files exemption for writing one `templates/agents.md.liquid`, and what does App Store review require of apps that edit theme code? Is there (or will there be) an app hook into `agents.md`? | The maintainer asks Shopify (draft in `docs/drafts/`, not sent by us) | Merchant pastes the file ([ADR 013](adr/013-agents-md-delivery.md)) |
+| Q-AGENTS-MD-CACHE | How long does Shopify cache `/agents.md` after the merchant saves the template, and does a password-protected storefront always redirect it to `/password`? Also: the Liquid validator warns "Unknown object 'agents'" (its schema predates the object) | Save the template on the dev store and press *Verificar* | *Verificar* says "espera un minuto"; a final URL `/password` is read as password-protected |
 
 ## Pey (as it affects the app)
 
