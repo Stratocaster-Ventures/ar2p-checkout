@@ -48,6 +48,16 @@ insert-or-replace B would need, so B stays a small change if Shopify grants acce
    `agents.md` (like app embeds for pages), or to list an app's payment handler in the store's UCP profile (S19
    option a), which would make the file unnecessary for agents that read the profile.
 
+## Security note: the `shopKey` becomes public
+
+The generated section names this shop's AR2P UCP profile, `/s/{shopKey}/ucp/profile`, so the random `shopKey` is
+published in a broadly cached file. That's acceptable: the same key is in the per-shop UCP endpoint we already hand to
+agent platforms, and knowing it grants nothing by itself. `POST /pey/webhooks/{shopKey}` rejects anything without a
+valid Standard Webhooks signature from that shop's secret (same 401 for an unknown key), UCP checkout creation needs
+a platform-signed request and is throttled per route, and the key never authorizes a charge. Rotating it would mean a
+new Pey webhook URL, so treat it as public from here on (stop masking it as a secret in notes; keep masking it in
+logs out of habit).
+
 ## Consequences
 
 - No new scope, no exemption, no theme writes: nothing to review for storefront safety, and step 4 works today.
