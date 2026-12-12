@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from ar2p.pey import PeyInvalidState, PeyOutcomeUnknown, PeyRetryable, PushCreated
+from ar2p.pey import PeyGuardError, PeyInvalidState, PeyOutcomeUnknown, PeyRetryable, PushCreated
 from ar2p_checkout import payment
 from ar2p_checkout.charges import State
 from ar2p_checkout.ucp import checkouts
@@ -265,6 +265,15 @@ def test_pey_invalid_state_is_unrecoverable_payment_failed(world: World) -> None
     content = "Esta tienda no puede cobrar con CoDi ahora."
     assert out["messages"][0] == {"type": "error", "code": "payment_failed", "severity": "unrecoverable",
                                   "content": content, "path": "$.payment"}  # fmt: skip
+
+
+def test_live_guard_refusal_says_it_is_the_test_cap_not_the_number(world: World) -> None:
+    # Dec 12 live run: a $159 cart hit the $0.01 live cap and the agent guessed the phone was wrong.
+    world.pey.outcomes = [PeyGuardError("amount above PEY_MAX_LIVE_AMOUNT")]
+    out = complete(world, create(world))
+    assert out["status"] == "incomplete" and out["messages"][0]["severity"] == "unrecoverable"
+    content = out["messages"][0]["content"]
+    assert "$0.01" in content and "se cobró nada" in content and "revisa tu número" not in content
 
 
 def test_uncertain_push_is_in_progress_and_never_pushed_again(world: World) -> None:

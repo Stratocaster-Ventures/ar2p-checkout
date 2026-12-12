@@ -154,11 +154,12 @@ def _state(
         expired = msg("codi_request_expired", "La solicitud venció. ¿Reenvío?", "recoverable", "$.payment")
         return "incomplete", [expired], {}
     if c.state is State.FAILED:
-        content = (
-            "Esta tienda no puede cobrar con CoDi ahora."
-            if c.error == "INVALID_STATE"
-            else "No pudimos enviar la solicitud CoDi; revisa tu número."
-        )
+        content = {
+            "INVALID_STATE": "Esta tienda no puede cobrar con CoDi ahora.",
+            # Our live-test guard refused it (cap or payer allowlist): don't let the agent blame the number.
+            "guard_refused": "Esta tienda de prueba solo acepta cobros de $0.01 MXN a un número autorizado. "
+            "No se envió ninguna solicitud ni se cobró nada.",
+        }.get(c.error or "", "No pudimos enviar la solicitud CoDi; revisa tu número.")
         # unrecoverable: no new request for the same order after a refusal in this version (Q-UCP-FAILED)
         return "incomplete", [msg("payment_failed", content, "unrecoverable", "$.payment")], {}
     if c.state is State.SETTLED:
