@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | Install by token exchange, app home skeleton, token refresh and `app/uninstalled`: shipped (PR #6, 2026-12-01). *Conecta pey* (wizard steps 1–2: Pey key + webhook secret): shipped (PR #12, 2026-12-02). *Prueba de $0.01* (step 5: `GET`/`POST /app/api/self-test`, prod gate on real amounts): shipped (PR #22, 2026-12-08). Three numbered sections (1 · Conecta tu llave, 2 · Webhook, 3 · Prueba de $0.01) with a Copiar button and success badges: in PR (feat/ui-polish). UI standard (shared self-test labels and tones, spinner while waiting, done steps fold behind one tertiary button, one primary action per step, "$0.01 MXN"): in PR (feat/ui-standard-shopify). Wizard steps 3, 4, 6, progress bar, Cobros, Requieren atención and Ajustes pages: planned. |
-| **Code** | `app/ar2p_checkout/app_home.py` (`GET /app*`, `POST /app/api/pey`, `GET /auth/patch-id-token`), `app/ar2p_checkout/pey_setup.py` (validate, live key check, encrypted save), `app/ar2p_checkout/self_test.py` (step 5; gate in `payment.self_test_blocks`), `app/ar2p_checkout/shop_tokens.py` (install, refresh, uninstall writes), `app/ar2p_checkout/shopify_webhooks.py` (`app/uninstalled`); spike [S02](../spikes/S02-install-token-exchange.md); other pages planned |
-| **Related** | [reference/shopify.md §1, §3, §8, §9](../reference/shopify.md); [ADR 002](../adr/002-each-merchant-uses-its-own-pey-key.md); US-01 to US-06, US-30; Q-SHOP-MANUAL, Q-PCD, Q-ALLOWLIST, Q-SHOP-MULTIAPP-HMAC, Q-UNINSTALL-SKEW, Q-CLIENT-ID-CONFIG, Q-EXCHANGE-429, Q-REFRESH-ROTATION, Q-PEY-KEY-FORMAT, Q-PEY-NOT-CONFIGURED-RESEND; [ADR 010](../adr/010-live-pey-outside-prod-by-opt-in.md) |
+| **Status** | Install by token exchange, app home skeleton, token refresh and `app/uninstalled`: shipped (PR #6, 2026-12-01). *Conecta pey* (wizard steps 1–2: Pey key + webhook secret): shipped (PR #12, 2026-12-02). *Prueba de $0.01* (step 5: `GET`/`POST /app/api/self-test`, prod gate on real amounts): shipped (PR #22, 2026-12-08). Three numbered sections (1 · Conecta tu llave, 2 · Webhook, 3 · Prueba de $0.01) with a Copiar button and success badges: in PR (feat/ui-polish). UI standard (shared self-test labels and tones, spinner while waiting, done steps fold behind one tertiary button, one primary action per step, "$0.01 MXN"): in PR (feat/ui-standard-shopify). *4 · Hazte visible para agentes* (`agents.md.liquid` generator, `GET /app/api/agents-md`): in PR (feat/agents-md-step). Wizard steps 3, 4, 6, progress bar, Cobros, Requieren atención and Ajustes pages: planned. |
+| **Code** | `app/ar2p_checkout/app_home.py` (`GET /app*`, `POST /app/api/pey`, `GET /auth/patch-id-token`), `app/ar2p_checkout/pey_setup.py` (validate, live key check, encrypted save), `app/ar2p_checkout/self_test.py` (step 5; gate in `payment.self_test_blocks`), `app/ar2p_checkout/agents_md.py` (section 4: template, merge, check), `app/ar2p_checkout/shop_tokens.py` (install, refresh, uninstall writes), `app/ar2p_checkout/shopify_webhooks.py` (`app/uninstalled`); spike [S02](../spikes/S02-install-token-exchange.md); other pages planned |
+| **Related** | [reference/shopify.md §1, §3, §8, §9](../reference/shopify.md); [ADR 002](../adr/002-each-merchant-uses-its-own-pey-key.md); US-01 to US-07, US-30; [ADR 013](../adr/013-agents-md-delivery.md); Q-AGENTS-MD-B, Q-AGENTS-MD-CACHE; Q-SHOP-MANUAL, Q-PCD, Q-ALLOWLIST, Q-SHOP-MULTIAPP-HMAC, Q-UNINSTALL-SKEW, Q-CLIENT-ID-CONFIG, Q-EXCHANGE-429, Q-REFRESH-ROTATION, Q-PEY-KEY-FORMAT, Q-PEY-NOT-CONFIGURED-RESEND; [ADR 010](../adr/010-live-pey-outside-prod-by-opt-in.md) |
 
 The merchant installs the app from a custom install link, connects their own Pey key, sets up the manual payment
 method, proves it works with a $0.01 self-test, and then watches charges.
@@ -279,6 +279,82 @@ is no gate: the client is capped at 0.01 MXN (`peyLive`, ADR 010) or talks to a 
 | Error: not available here | La prueba no está disponible en este entorno. |
 | Error: network / unknown | No pudimos enviar la prueba. Intenta de nuevo. |
 
+## *Hazte visible para agentes* (section 4, US-07)
+
+**Why.** Shopify gives every store a zero-install agent surface: `/.well-known/ucp`, an MCP endpoint and `/agents.md`
+(spike S19 in the `ar2p` repo). Its profile can't list our handler, so agents don't learn the store takes CoDi. A
+theme file `templates/agents.md.liquid` replaces Shopify's managed `/agents.md` (and `/llms.txt`, `/llms-full.txt`);
+it renders with only `request` and `agents` in scope, and an app can't inject into it, so the merchant pastes it
+([ADR 013](../adr/013-agents-md-delivery.md); one-click write assessed there, not built).
+
+**The template** (`agents_md.template(ucp_profile_url)`, pure): Shopify's documented default built from the `agents`
+object (store name and URL, UCP discovery, MCP endpoint, UCP versions, read-only browsing, sitemap, currency), then our
+section between `<!-- ar2p:start -->` and `<!-- ar2p:end -->`: *## Pagar con CoDi (AR2P)*, in Spanish plus one English
+paragraph for agents. It says (a) any agent can build the cart on the store's own UCP/MCP endpoint and give the
+shopper `continue_url`, where they pick "Pagar con CoDi (pey)" and approve in their bank app; (b) agents with the AR2P
+MCP server (`https://app.ar2p.dev/mcp`) can pay in-chat within the shopper's spending rules, with this shop's AR2P UCP
+profile `https://{APP_HOST}/s/{shopKey}/ucp/profile` and handler `dev.ar2p.codi_push`. No PII, phones or secrets:
+the file is public and cached. `agents_md.merge(existing, url)` inserts our section or replaces only what's between
+the markers (twice = same output); `template` is `merge` over Shopify's default.
+
+**The page.** Section 4 shows the explanation, the template in a read-only `s-text-area` with a **Copiar** button
+(toast "Plantilla copiada"), three numbered steps (`s-ordered-list`) and one primary button, **Verificar**. On load
+the page runs the check quietly: if our section is live, the step shows **Listo** and folds behind *Ver plantilla*.
+
+**Verificar** (`GET /app/api/agents-md`, served by the existing `GET /app/{proxy+}` route; same bearer ID token and
+claim checks as `POST /app/api/pey`; no bearer or not `GET` → 405; bad token → 401, no fetch): the server GETs
+`https://{shop}/agents.md` with httpx (5 s timeout, follows up to 5 redirects to the primary domain, no credentials)
+and answers 200 `{status, message}`, `Cache-Control: no-store`:
+
+| Result | When | `status` |
+|--------|------|----------|
+| Listo | 200 and the body contains `<!-- ar2p:start -->` | `done` |
+| Storefront password | the final URL is `/password` (checked before the body) | `password` |
+| Not there yet | 200 without the marker (Shopify's default, or the merchant's own file) | `missing` |
+| Error | timeout, network error, any other status | `error` |
+
+Nothing is stored; the result is recomputed each time. Log: `shop.agents_md_checked` with `result` only.
+
+### Acceptance criteria (section 4)
+
+| # | Given | When | Then |
+|---|-------|------|------|
+| AC39 | an installed shop | `GET /app` | section *4 · Hazte visible para agentes* with the template for this shop's `shopKey`, read-only, Copiar, 3 steps, one primary *Verificar* |
+| AC40 | the store serves our section | `GET /app/api/agents-md` | 200 `done`, "Tu tienda ya les dice a los agentes que aceptas CoDi." |
+| AC41 | a password-protected storefront | `GET /app/api/agents-md` | 200 `password` with the password message, even if that page contained the marker |
+| AC42 | a bad ID token, a query `id_token`, or `POST` | `/app/api/agents-md` | 401 / 405 / 405, the storefront is never fetched |
+| AC43 | a file with the merchant's own text and an old AR2P section | `merge` (once or twice) | the text outside the markers is unchanged; one AR2P section with the new URL |
+
+### Edge cases (section 4)
+
+| Case | What happens |
+|------|--------------|
+| The merchant switches themes | The new theme has Shopify's default; the page load check shows the step open again ("missing" after *Verificar*) |
+| `agents.md.liquid` already exists | The copy says to replace its content (A can't merge in the editor); `merge` keeps foreign text for a future one-click write |
+| Just saved, still the old file | Shopify caches `/agents.md`; "missing" says to wait a minute (Q-AGENTS-MD-CACHE) |
+| Store has a custom primary domain | The myshopify URL redirects; we follow it (≤ 5 redirects) |
+| `agentSalesEnabled` off | Our profile URL answers 404, so agents with the AR2P connector can't pay; (a), the link-out, still works |
+| Liquid validator | The template validates (`templates`, theme context) with "Unknown object 'agents'" warnings: the validator's schema predates the object (Q-AGENTS-MD-CACHE) |
+
+### Copy (section 4, exact strings)
+
+| Where | Text |
+|-------|------|
+| Section heading | 4 · Hazte visible para agentes |
+| Text | Los agentes de IA leen el archivo agents.md de tu tienda. Agrega esta plantilla para que sepan que aceptas Pagar con CoDi (pey). |
+| Note (subdued) | La plantilla conserva lo que Shopify ya publica para agentes y agrega una sección de CoDi. Si cambias de tema, vuelve a agregarla. |
+| Text area label | Plantilla agents.md.liquid |
+| Copy button / toast / error toast | Copiar / Plantilla copiada / No pudimos copiar. Selecciona el texto y cópialo. |
+| Step 1 | En tu admin, abre Tienda online → Temas → ⋯ en tu tema publicado → Editar código. |
+| Step 2 | En Templates, elige Nuevo archivo, escribe agents.md.liquid, pega la plantilla y guarda. Si el archivo ya existe, reemplaza su contenido. |
+| Step 3 | Vuelve aquí y presiona Verificar. |
+| Button (primary) / fold button | Verificar / Ver plantilla |
+| Badge when done (success) | Listo |
+| `done` | Tu tienda ya les dice a los agentes que aceptas CoDi. |
+| `missing` | Aún no encontramos la sección de CoDi en tu agents.md. Si acabas de guardarla, espera un minuto y vuelve a verificar. |
+| `password` | Tu tienda tiene contraseña, así que los agentes no pueden leer tu agents.md. Quítala en Tienda online → Preferencias cuando abras tu tienda. |
+| `error` / network | No pudimos revisar tu tienda. Intenta de nuevo. |
+
 ## Copy (exact strings)
 
 | Where | Text |
@@ -350,4 +426,11 @@ is no gate: the client is capped at 0.01 MXN (`peyLive`, ADR 010) or talks to a 
   completion, no push; with a pass it pushes. `tests/payment/test_pey_webhooks.py`: a `selftest_` payment is
   acked and not queued. `infra/tests/test_app_stack.py`: app home may Decrypt `peyApiKey` (never
   `peyWebhookSecret`), the self-test routes, timeout 25 s, the worker's Pey env (cap, double, opt-in).
+- `tests/test_agents_md.py` (respx for the storefront, moto for the page): the template references every `agents`
+  property and no other global, carries the marker pair once, the shop's profile URL, the handler and the MCP URL,
+  and no phone- or secret-shaped text; `merge` is idempotent, replaces only our section and keeps foreign text, and
+  appends when there are no markers; `GET /app/api/agents-md` → `done` / `missing` / `password` (redirect to
+  `/password`, even with the marker on that page) / `error` (timeout, 503, 404), follows a primary-domain redirect;
+  9 bad ID tokens → 401 and a query token or `POST` → 405, with no fetch; the page shows section 4 with this shop's
+  `shopKey`. `tests/test_app_home.py`: four numbered sections, four primary buttons.
 - Planned: pending charges on uninstall (E10). UI copy checked against this doc.

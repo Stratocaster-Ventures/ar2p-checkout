@@ -8,6 +8,8 @@ API Gateway HTTP API (payload v2.0) → this Lambda. Routes:
 - `POST /app/api/pey`: save the shop's Pey key and webhook secret (`pey_setup`). A fetch from the page with
   `Authorization: Bearer <shopify.idToken()>`: the same verifier and claim checks; no token exchange.
 - `POST`/`GET /app/api/self-test`: start / poll the $0.01 self-test (`self_test`), authenticated the same way.
+- `GET /app/api/agents-md`: fetch the store's public `/agents.md` and look for our section (`agents_md`), same
+  auth. Served by the existing `GET /app/{proxy+}` route.
 
 ID token rules (shopify.dev "ID tokens", checked Dec 1, 2026): HS256 with the client secret; `exp` future,
 `nbf` past; `aud` = client id; `iss` and `dest` hostnames match. `shopifyapp` checks the signature
@@ -32,13 +34,14 @@ from aws_lambda_powertools import Logger
 from botocore.config import Config
 from shopify_app.types import RequestInput, Res
 
-from ar2p_checkout import pey_setup, self_test, shop_tokens
+from ar2p_checkout import agents_md, pey_setup, self_test, shop_tokens
 
 logger = Logger(service="app-home")
 
 PATCH_ID_TOKEN_PATH = "/auth/patch-id-token"  # noqa: S105 - a URL path, not a secret
 PEY_API_PATH = "/app/api/pey"
 SELF_TEST_PATH = "/app/api/self-test"
+AGENTS_MD_PATH = "/app/api/agents-md"
 _SHOP_DOMAIN = re.compile(r"^[a-z0-9][a-z0-9-]*\.myshopify\.com$")
 _AWS_CONFIG = Config(connect_timeout=1, read_timeout=2, retries={"max_attempts": 2, "mode": "standard"})
 
@@ -115,6 +118,33 @@ Apruébalo en tu app bancaria.</s-paragraph>
 <s-box id="st-more" display="$st_done">
 <s-button id="st-again" variant="tertiary">Repetir prueba</s-button></s-box>
 </s-section>
+<s-section heading="4 · Hazte visible para agentes">
+<s-stack direction="inline" gap="small-200" alignItems="center">
+<s-box id="am-done" display="none">
+<s-badge tone="success" icon="check-circle">Listo</s-badge></s-box>
+<s-text id="am-status" color="subdued" aria-live="polite"></s-text>
+</s-stack>
+<s-box id="am-detail" display="auto"><s-stack gap="base">
+<s-paragraph>Los agentes de IA leen el archivo agents.md de tu tienda.
+Agrega esta plantilla para que sepan que aceptas Pagar con CoDi (pey).</s-paragraph>
+<s-paragraph color="subdued">La plantilla conserva lo que Shopify ya publica para agentes y agrega una
+sección de CoDi. Si cambias de tema, vuelve a agregarla.</s-paragraph>
+<s-text-area id="am-template" label="Plantilla agents.md.liquid" value="$agents_md" rows="12"
+readOnly></s-text-area>
+<s-box>
+<s-button id="am-copy" icon="clipboard" accessibilityLabel="Copiar la plantilla">Copiar</s-button></s-box>
+<s-ordered-list>
+<s-list-item>En tu admin, abre Tienda online → Temas → ⋯ en tu tema publicado → Editar código.
+</s-list-item>
+<s-list-item>En Templates, elige Nuevo archivo, escribe agents.md.liquid, pega la plantilla y guarda. Si el
+archivo ya existe, reemplaza su contenido.</s-list-item>
+<s-list-item>Vuelve aquí y presiona Verificar.</s-list-item>
+</s-ordered-list>
+<s-box><s-button id="am-verify" variant="primary">Verificar</s-button></s-box>
+</s-stack></s-box>
+<s-box id="am-more" display="none">
+<s-button id="am-edit" variant="tertiary">Ver plantilla</s-button></s-box>
+</s-section>
 </s-page>
 <script>
 // Inline is allowed: verify_app_home_req's CSP sets only frame-ancestors.
@@ -127,7 +157,7 @@ const fold = (step, done) => {
   vis(step + "-more", done);
   vis(step + "-detail", !done);
 };
-for (const step of ["pey-key", "pey-whsec", "st"]) {
+for (const step of ["pey-key", "pey-whsec", "st", "am"]) {
   document.getElementById(step === "st" ? "st-again" : step + "-edit").addEventListener("click", () => {
     vis(step + "-detail", true);
     vis(step + "-more", false);
@@ -221,6 +251,36 @@ document.getElementById("pey-copy").addEventListener("click", async () => {
   });
   if (out.dataset.status === "pending") poll();
 })();
+// Step 4: the server reads the store's public /agents.md and looks for our section.
+(() => {
+  const btn = document.getElementById("am-verify");
+  const out = document.getElementById("am-status");
+  const verify = async (quiet) => {
+    btn.loading = true;
+    try {
+      const res = await fetch("/app/api/agents-md", {
+        headers: {"Authorization": "Bearer " + (await shopify.idToken())},
+      });
+      const body = await res.json();
+      if (body.status === "done" || !quiet) out.textContent = body.message || "";
+      fold("am", body.status === "done");
+    } catch (e) {
+      if (!quiet) out.textContent = "No pudimos revisar tu tienda. Intenta de nuevo.";
+    } finally {
+      btn.loading = false;
+    }
+  };
+  btn.addEventListener("click", () => verify(false));
+  document.getElementById("am-copy").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(document.getElementById("am-template").value);
+      shopify.toast.show("Plantilla copiada");
+    } catch (e) {
+      shopify.toast.show("No pudimos copiar. Selecciona el texto y cópialo.", {isError: true});
+    }
+  });
+  verify(true);  // on load: a store that already has the section shows Listo without a click
+})();
 </script>
 </body>
 </html>
@@ -307,6 +367,7 @@ def render_page(item: dict[str, Any] | None, domain_name: str) -> str:
         "st_spinner": _shown(st["status"] == "pending"),
         "st_done": _shown(st["status"] == "passed"),
         "st_open": _shown(st["status"] != "passed"),
+        "agents_md": agents_md.template(f"https://{domain_name}/s/{shop_key}/ucp/profile"),
     }
     return PAGE.substitute({k: html.escape(v, quote=True) for k, v in values.items()})
 
@@ -366,6 +427,16 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             "statusCode": status,
             "headers": {"Content-Type": "application/json", "Cache-Control": "no-store"},
             "body": json.dumps(st_out, ensure_ascii=False),
+        }
+
+    if path == AGENTS_MD_PATH:
+        # Bearer only, like the other actions: a link can't make us fetch.
+        if request["method"] != "GET" or not headers.get("authorization", "").startswith("Bearer "):
+            return {"statusCode": 405, "headers": {}, "body": ""}
+        return {
+            "statusCode": 200,
+            "headers": {"Content-Type": "application/json", "Cache-Control": "no-store"},
+            "body": json.dumps(agents_md.check(shop), ensure_ascii=False),
         }
 
     item = shop_tokens.get(shop)
