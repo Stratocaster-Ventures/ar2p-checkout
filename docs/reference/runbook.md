@@ -236,6 +236,8 @@ Q-KILL-SWITCH). Fallbacks, all AWS-level, none designed or tested as a switch, a
    off until someone runs `delete-function-concurrency`.
 3. **Last resort:** ask each merchant to deactivate the payment method or uninstall (§4.1).
 
+Neither step stops the $0.01 self-test, which runs in `AppHomeFunction` (§6.3 step 2).
+
 Don't remove `peyApiKey` from rows to stop pushes: those orders become `FAILED` (`pey_not_configured`) with no way
 back (Q-PEY-NOT-CONFIGURED-RESEND).
 
@@ -299,6 +301,49 @@ Chosen at deploy time by context; switching is a redeploy.
 Synth fails for `peyLive` without a 10-digit phone, for both options together, and for a `pey_base_url` that isn't
 https or points at a `pey.mx` host. It also fails for `peySimTokenSecretArn` without `pey_base_url` or that isn't a
 Secrets Manager ARN. Prod ignores all of them.
+
+### 6.3 Stop live Pey on dev, then go back to the simulator
+
+Use this to end a live session (`-c peyLive=true`). Do the steps in order, with the maintainer's go. Steps 1–3 stop
+new pushes in minutes, without a redeploy. Steps 4–6 bring the simulator back.
+
+1. **Stop the agent path and the worker** (§4.2 steps 1–2): set `UcpApi` reserved concurrency to 0 and disable the
+   `WorkerSqsEventSource` mapping. From then on, no agent `complete` and no `orders/create` job can push.
+2. **Stop the self-test.** It runs in `AppHomeFunction`, not in the worker, so step 1 doesn't stop it. Nobody presses
+   *Enviar prueba* from here on. To enforce that, set `AppHomeFunction` reserved concurrency to 0. This also takes
+   the whole admin page down until you run `delete-function-concurrency`.
+3. **Let the last live push run out.** Wait at least **7 minutes** after the last live push: expiry is 360 s, plus
+   the 30 s expiry grace, plus a margin. Then check that dev has no live charge still `REQUESTED`:
+
+   ```sh
+   aws dynamodb scan --table-name "$CHARGES" --filter-expression '#s = :r' \
+     --expression-attribute-names '{"#s":"state"}' --expression-attribute-values '{":r":{"S":"REQUESTED"}}' \
+     --projection-expression 'chargeId, shop, amountCentavos, expiresAt' --output table
+   ```
+
+   Look at any `REQUESTED` row before you continue: its expiry and settlement jobs still go to the worker. If you
+   switch now, the worker polls a live `transactionId` against the simulator, and the job lands in the DLQ. For the
+   same reason, re-enable the worker (`--enabled`) before step 4 while the stack is still live, so that a paid
+   charge settles against live Pey. Then disable it again.
+4. **Bring the simulator up on the platform** (`ar2p`: deploy with `-c peySim=true`; see its `docs/reference/
+   testing.md` §5c). Note its outputs `PeySimStoreUrl` and `PeySimTokenSecretArn`.
+5. **Redeploy dev in simulator mode** with §6.1's `scripts/deploy_clean.sh dev`, passing **every** context flag the
+   stack runs with. A bare deploy breaks dev: the admin page needs `shopifyClientId`, and the agent path needs the
+   platform's UCP keys.
+   - Keep: `-c shopifyClientId=…`, `-c ucp_platform_profile=…`, `-c ucp_platform_issuer=…`, `-c ucp_platform_jwks=…`.
+     Their current values are in the deployed `UcpApi` function's environment (`SHOPIFY_CLIENT_ID`,
+     `UCP_PLATFORM_PROFILE`, `UCP_PLATFORM_ISSUER`, `UCP_PLATFORM_JWKS`). A script can read them into the command
+     without printing them. That is how the maintainer's live redeploy script works.
+   - Add: `-c pey_base_url=<PeySimStoreUrl> -c peySimTokenSecretArn=<PeySimTokenSecretArn>`.
+   - Drop: `-c peyLive=true` and `-c codiTestPhone=…` (synth fails if `peyLive` and `pey_base_url` are given
+     together).
+6. **Verify and reopen.** In the `UcpApi`, `Worker` and `AppHomeFunction` environments, `PEY_BASE_URL` must be set
+   and `PEY_LIVE` must be unset. Check that each variable exists; don't print its value. The platform's `/m/pey-mode`
+   must answer `{"pey":"double"}`. Then undo steps 1–2: `delete-function-concurrency` for `UcpApi` (and
+   `AppHomeFunction`), and `--enabled` for the worker mapping. A redeploy doesn't undo them (§4.2).
+
+Going live again is the reverse: tear down `peySim` on the platform first (§6.2), then redeploy with `peyLive` and
+`codiTestPhone` instead of `pey_base_url`.
 
 ## 7. Metrics export (read-only)
 

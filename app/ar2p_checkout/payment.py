@@ -54,6 +54,28 @@ def self_test_blocks(shop: Shop, centavos: int) -> bool:
     return prod and not shop.self_test_passed and centavos > SELF_TEST_FREE_CENTAVOS
 
 
+def guard_refuses(deps: Deps, shop: Shop, centavos: int, phone: str) -> str | None:
+    """Why the shop's own client would refuse this push (`pey_not_configured`, `guard_refused`), or None.
+
+    The agent path asks before it turns a draft into an order, so a refused push leaves no unpaid order
+    behind (readiness F2). The client's own guards run: the cap and allowlist never get a second copy."""
+    try:
+        pey = deps.pey_for(shop)
+    except ShopNotFound:
+        return "pey_not_configured"
+    except PeyGuardError:
+        return "guard_refused"
+    try:
+        # shortcut: PeyClient's guards are private; switch when `ar2p` exposes a public dry-run check.
+        pey._guard_amount(centavos)
+        pey._guard_phone(normalize_phone(phone))
+    except PeyGuardError:
+        return "guard_refused"
+    finally:
+        pey.close()
+    return None
+
+
 class RetryLater(Exception):
     """Not an error: the work can't happen yet (push in flight, lease held). The SQS message is retried."""
 

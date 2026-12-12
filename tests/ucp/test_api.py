@@ -118,6 +118,17 @@ def test_catalog_returns_only_buyable_variants_in_minor_units(world: World) -> N
         assert_valid(UCP + "common/types/description.json", p["description"])
 
 
+def test_catalog_never_shows_shopifys_default_variant_title(world: World) -> None:
+    """Dec 12 rehearsal: an agent read the description "Default Title" aloud."""
+    world.shopify.add(501, "Default Title", "0.01", product_title="Prueba CoDi")
+    world.shopify.add(502, "Grande", "1.00", product_title="Prueba CoDi")
+    _, body = call(world, api.SEARCH, {"query": "prueba"})
+    [product] = body["products"]
+    assert [v["title"] for v in product["variants"]] == ["Prueba CoDi", "Grande"]
+    assert {v["description"]["plain"] for v in product["variants"]} == {"Prueba CoDi hecha a mano"}
+    assert "Default Title" not in json.dumps(body)
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [

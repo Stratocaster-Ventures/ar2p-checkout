@@ -76,6 +76,7 @@ answered, so nothing blocks. "J" = the maintainer, "A" = coding agent. IDs match
 | Q-REFUND-RECORD | `REFUND_RECORDED` (`NEEDS_ATTENTION → REFUNDED_MANUAL`) exists in the FSM but no handler or page fires it; the *Requieren atención* page is planned | J, with the admin pages | The charge stays `NEEDS_ATTENTION`; the merchant records the refund in Shopify and notes it on the order ([runbook §5](reference/runbook.md#5-refunds-and-disputes)) |
 | Q-AGENT-TOGGLE | `agentSalesEnabled` has no UI writer (wizard step 6 is planned), so turning agent sales on or off is a direct DynamoDB update | J, with wizard step 6 | Operator edits the `Shops` row ([runbook §4.1](reference/runbook.md#41-one-shop)) |
 | Q-REGION | `us-east-1` or `mx-central-1`? | A → J | **Decided Dec 1: `us-east-2`.** The AWS project uses the new AWS experience, which fixes one Region per project (us-east-2). All our services are on its free plan; cross-Region features are not. |
+| Q-GUARD-PRECHECK | The agent path checks the Pey client's stage guards before `draftOrderComplete` by calling the client's private `_guard_amount` / `_guard_phone` (`payment.guard_refuses`). `ar2p` has no public dry-run check. Add `PeyClient.check_push(centavos, phone)` in `ar2p`? | J | Use the private guards (pinned local `ar2p`, ADR 007). `push_charge` still runs the same guards at push time as the backstop |
 
 ## Contradictions to resolve
 

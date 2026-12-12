@@ -370,6 +370,12 @@ def _complete(ctx: Ctx, item: dict[str, Any], charge: Charge | None, body: dict[
         raise AuthError("AUTH_REPLAYED")  # a new CoDi request needs a new authorization
 
     if not item.get("orderId"):
+        if reason := payment.guard_refuses(deps, shop, draft.total, phone):
+            # Before the draft becomes an order: a push the client will refuse must not leave an unpaid order.
+            logger.warning("Push would be refused; no order placed", extra={"event": "ucp.guard_refused",
+                           "checkoutId": checkout_id, "shop": shop.shop, "reason": reason})  # fmt: skip
+            raise BusinessError("payment_failed", "Esta tienda no puede cobrar este pedido con CoDi ahora.",
+                                "unrecoverable")  # fmt: skip
         if not draft.pays_on_receipt:  # completing without terms would mark the order paid (S4): never
             raise BusinessError(
                 "store_not_configured", "Esta tienda no puede cobrar con CoDi ahora.", "unrecoverable"

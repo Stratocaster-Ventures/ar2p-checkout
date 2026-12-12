@@ -145,8 +145,8 @@ Step by step (merchant setup, order re-read, phone priority, notes and tags):
 ### 4.2 Agent path (UCP + draft orders, P0)
 
 The AR2P MCP server calls this app's per-shop UCP endpoint. `create_checkout` → `draftOrderCreate` with "due on receipt"
-(RECEIPT) payment terms; `complete` → verify the mandate JWS, amount (Shopify's draft total) and merchant →
-`draftOrderComplete` → a payment-pending order → `Charge` for that order → `POST /codi/pn` → `complete_in_progress`
+(RECEIPT) payment terms; `complete` → verify the mandate JWS, amount (Shopify's draft total) and merchant → the
+shop's Pey client guards (live cap, allowed phone, key present; a refusal places no order) → `draftOrderComplete` → a payment-pending order → `Charge` for that order → `POST /codi/pn` → `complete_in_progress`
 with the `dev.ar2p.codi_approval` await-approval action. Pey's payment then settles the order through the existing
 `orderMarkAsPaid` path (§4.1), and the checkout shows `completed` with `order`
 ([ADR 009](adr/009-agent-orders-complete-with-receipt-terms.md)). Details and the draft-order mutations:

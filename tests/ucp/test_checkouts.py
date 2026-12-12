@@ -413,3 +413,45 @@ def test_prod_refuses_before_completing_until_the_self_test_passes(
 
     world.ctx.shop = dataclasses.replace(world.ctx.shop, self_test_passed=True)
     assert complete(world, co)["status"] == "complete_in_progress" and len(world.pey.pushes) == 1
+
+
+# ---- the client's stage guard, before any order (readiness F2) ---------------------------------------------
+
+
+def _real_client(max_live: str, allowed: str) -> Any:
+    """The real `PeyClient` with its stage guards, at a fake base URL: a refusal happens before any HTTP."""
+    from pydantic import SecretStr
+
+    from ar2p.pey import PeyClient
+
+    return lambda shop: PeyClient(SecretStr("test-key-not-real"), base_url="https://pey.test", stage="dev",
+                                  max_live_amount=Decimal(max_live), allowed_phones={allowed})  # fmt: skip
+
+
+def _no_key(shop: Any) -> Any:
+    from ar2p_checkout.shops import ShopNotFound
+
+    raise ShopNotFound(shop.shop)
+
+
+@pytest.mark.parametrize(
+    "pey_for",
+    [
+        _real_client("0.01", PHONE),  # the order is above the live cap (the Dec 12 rehearsal case)
+        _real_client("10000", "0000000009"),  # the instrument's phone is not the allowlisted test phone
+        _no_key,  # no Pey key saved yet
+    ],
+)
+def test_a_push_the_client_would_refuse_places_no_order_even_twice(
+    world: World, monkeypatch: pytest.MonkeyPatch, pey_for: Any
+) -> None:
+    monkeypatch.setattr(world.ctx.deps, "pey_for", pey_for)
+    co = create(world)
+    first, second = complete(world, co), complete(world, co)
+    for out in (first, second):
+        assert out["ucp"]["status"] == "error" and out["status"] == "ready_for_complete"
+        assert out["messages"][0]["code"] == "payment_failed"
+        assert out["messages"][0]["severity"] == "unrecoverable"
+        assert_checkout(out)
+    assert world.shopify.calls["DraftComplete"] == 0 and not world.shopify.orders  # no unpaid order
+    assert not world.pey.pushes

@@ -163,7 +163,8 @@ create_checkout  → draftOrderCreate(input:{lineItems:[{variantId, quantity}], 
                     paymentTerms:{RECEIPT template}, presentmentCurrencyCode: MXN})
                     → read totals (subtotal, shipping, taxes, total) → UCP totals (minor units)
 update_checkout  → draftOrderUpdate(...)
-complete         → mandate auth verify → draftOrderComplete(id) → order payment-pending
+complete         → mandate auth verify → Pey client guard check (refused: no order) → draftOrderComplete(id)
+                   → order payment-pending
                    → Charge(order) → POST /codi/pn → complete_in_progress + Action
 on PAID          → existing settle: orderMarkAsPaid → checkout completed {order:{id, label, permalink_url}}
 ```
