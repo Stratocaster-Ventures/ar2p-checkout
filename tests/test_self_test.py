@@ -132,9 +132,9 @@ def test_polling_after_paid_writes_passed_once(ready: dict[str, Any]) -> None:
     again = status(ready)
 
     assert passed["json"]["status"] == "passed" and passed["json"]["message"].startswith(
-        "✓ Prueba completada en "
+        "Cobro de $0.01 MXN recibido en "
     )
-    assert passed["json"]["message"].endswith(" s") and again["json"] == passed["json"]
+    assert passed["json"]["message"].endswith(" s.") and again["json"] == passed["json"]
     assert poll.call_count == 2  # PASSED isn't polled again
     item = row(ready)
     assert item == item_once and item is not None
@@ -374,7 +374,7 @@ def test_a_new_key_resets_the_test_but_not_the_daily_count(ready: dict[str, Any]
     assert item["selfTestStarts"] == {"N": "1"} and "selfTestDay" in item  # the cap still holds
     assert status(ready)["json"] == {"status": "none", "message": ""}
     page = call(test_app_home.document(id_token(ready["secret"])))["body"]
-    assert 'data-status="none"' in page and "✓ Prueba completada" not in page
+    assert 'data-status="none"' in page and "recibido en" not in page
 
 
 @respx.mock
@@ -406,13 +406,14 @@ def test_page_shows_the_step_and_the_stored_status(ready: dict[str, Any]) -> Non
     respx.post(f"{PEY}/codi/pn").mock(return_value=PUSH_OK)
     start(ready)
     body = call(test_app_home.document(id_token(ready["secret"])))["body"]
-    assert "Prueba de $0.01" in body and "Enviar prueba de $0.01" in body
+    assert "Prueba de $0.01" in body and "Enviar prueba de $0.01 MXN" in body
     assert 'data-status="pending"' in body and self_test.MSG_PENDING in body
-    assert '<span id="st-badge" hidden>' in body  # "Conectado" only once the test passes
+    assert '<s-badge id="st-badge" tone="info">Esperando aprobación</s-badge>' in body
+    assert 'id="st-spinner" display="auto"' in body and 'id="st-detail" display="auto"' in body
 
 
 @respx.mock
-def test_page_shows_connected_after_the_test_passes(ready: dict[str, Any]) -> None:
+def test_page_shows_paid_after_the_test_passes(ready: dict[str, Any]) -> None:
     respx.post(f"{PEY}/codi/pn").mock(return_value=PUSH_OK)
     respx.get(f"{PEY}/transaction/txn-1").mock(return_value=paid())
     start(ready)
@@ -420,8 +421,9 @@ def test_page_shows_connected_after_the_test_passes(ready: dict[str, Any]) -> No
 
     body = call(test_app_home.document(id_token(ready["secret"])))["body"]
 
-    assert '<span id="st-badge"><s-badge tone="success">Conectado</s-badge></span>' in body
+    assert '<s-badge id="st-badge" tone="success">Pagado</s-badge>' in body
     assert 'data-status="passed"' in body
+    assert 'id="st-spinner" display="none"' in body and 'id="st-detail" display="none"' in body
 
 
 @respx.mock
@@ -434,3 +436,36 @@ def test_logs_mask_the_phone(ready: dict[str, Any], caplog: pytest.LogCaptureFix
     out = "\n".join(app_home.logger.registered_formatter.format(r) for r in caplog.records)
     assert "shop.self_test_started" in out and "shop.self_test_passed" in out
     assert not re.search(rf"(?<!\d){PHONE}(?!\d)", out) and "00******00" in out
+
+
+# UI standard: each self-test status → the shared label and tone (docs/features/merchant-onboarding.md).
+@pytest.mark.parametrize(
+    ("stored", "status", "label", "tone"),
+    [
+        ({}, "none", "", "auto"),
+        ({"selfTestStatus": {"S": "PENDING"}}, "pending", "Esperando aprobación", "info"),
+        (
+            {"selfTestStatus": {"S": "PASSED"}, "selfTestSecondsToPaid": {"N": "7"}},
+            "passed",
+            "Pagado",
+            "success",
+        ),
+        ({"selfTestStatus": {"S": "EXPIRED"}}, "expired", "Expiró", "warning"),
+        (
+            {"selfTestStatus": {"S": "FAILED"}, "selfTestError": {"S": "INVALID_STATE"}},
+            "failed",
+            "No se pudo cobrar",
+            "critical",
+        ),
+    ],
+)
+def test_self_test_status_maps_to_the_shared_label_and_tone(
+    monkeypatch: pytest.MonkeyPatch, stored: dict[str, Any], status: str, label: str, tone: str
+) -> None:
+    monkeypatch.setenv("SHOPIFY_CLIENT_ID", "client-id")
+    page = app_home.render_page({"shopKey": {"S": "k"}, **stored}, "api.test")
+
+    assert f'data-status="{status}"' in page
+    assert f'<s-badge id="st-badge" tone="{tone}">{label}</s-badge>' in page
+    assert f'id="st-badge-box" display="{"auto" if label else "none"}"' in page
+    assert set(app_home.SELF_TEST_LABELS) == {"pending", "passed", "expired", "failed"}

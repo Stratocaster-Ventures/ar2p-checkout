@@ -3,7 +3,7 @@ import {render} from 'preact';
 import {useEffect, useState} from 'preact/hooks';
 
 import {API_URL} from './config';
-import {HELP_SUMMARY, HELP_TEXT, screen, type ChargeView, type Part} from './screen';
+import {HELP_SUMMARY, HELP_TEXT, METHOD, STEPS, screen, type ChargeView, type Part} from './screen';
 
 // Read-only: GET /ext/charges reports the order's CoDi state and never sends a request.
 const POLL_MS = 3000;
@@ -75,12 +75,22 @@ function CodiStatus() {
 
   const s = screen(view, {shopName, now, unreachable});
   if (s === null) return null;
-  if (s.kind === 'quiet') return <s-text color="subdued">{s.text}</s-text>;
   return (
     <s-banner tone={s.tone} heading={s.heading}>
       <s-stack gap="small-200">
+        {s.amount && (
+          <s-text>
+            {METHOD} · <s-text type="strong">{s.amount}</s-text>
+          </s-text>
+        )}
+        {s.steps && <s-text type="strong">{STEPS}</s-text>}
         <Body parts={s.body} />
-        {s.countdown && <s-text color="subdued">{s.countdown}</s-text>}
+        {(s.spinner || s.countdown) && (
+          <s-stack direction="inline" gap="small-200" alignItems="center">
+            {s.spinner && <s-spinner size="small" accessibilityLabel={s.heading} />}
+            {s.countdown && <s-text color="subdued">{s.countdown}</s-text>}
+          </s-stack>
+        )}
         {s.help && (
           <s-details>
             <s-summary>{HELP_SUMMARY}</s-summary>

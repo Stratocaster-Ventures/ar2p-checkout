@@ -59,17 +59,29 @@ PAGE = Template("""<!doctype html>
 <body>
 <s-page heading="AR2P Checkout">
 <s-section heading="1 · Conecta tu llave">
+<s-stack direction="inline" gap="small-200" alignItems="center">
+<s-box id="pey-key-done" display="$key_done">
+<s-badge tone="success" icon="check-circle">Listo</s-badge></s-box>
+<s-text id="pey-key-status" color="subdued" data-none="$key_none">$key_status</s-text>
+</s-stack>
+<s-box id="pey-key-detail" display="$key_open"><s-stack gap="base">
 <s-paragraph>Crea en portal.pey.mx una llave de API solo para esta tienda y pégala aquí.</s-paragraph>
 <s-paragraph color="subdued">
 pey permite una URL de webhook por llave: no uses la de otra integración.</s-paragraph>
 <s-password-field id="pey-key" label="Llave de API de pey" autocomplete="off"></s-password-field>
-<s-stack direction="inline" gap="base" alignItems="center">
-<s-button id="pey-key-save" variant="primary">Guardar llave</s-button>
-<s-badge id="pey-key-status" tone="$key_tone" data-none="$key_none">$key_status</s-badge>
-</s-stack>
+<s-box><s-button id="pey-key-save" variant="primary">Guardar llave</s-button></s-box>
 <s-paragraph id="pey-key-error" tone="critical"></s-paragraph>
+</s-stack></s-box>
+<s-box id="pey-key-more" display="$key_done">
+<s-button id="pey-key-edit" variant="tertiary">Cambiar llave</s-button></s-box>
 </s-section>
 <s-section heading="2 · Webhook">
+<s-stack direction="inline" gap="small-200" alignItems="center">
+<s-box id="pey-whsec-done" display="$secret_done">
+<s-badge tone="success" icon="check-circle">Listo</s-badge></s-box>
+<s-text id="pey-whsec-status" color="subdued" data-none="$secret_none">$secret_status</s-text>
+</s-stack>
+<s-box id="pey-whsec-detail" display="$secret_open"><s-stack gap="base">
 <s-paragraph>Copia esta URL y pégala en
 portal.pey.mx → Desarrollador → ⚙ en tu llave → URL del Webhook.</s-paragraph>
 <s-stack direction="inline" gap="base" alignItems="center">
@@ -78,30 +90,53 @@ portal.pey.mx → Desarrollador → ⚙ en tu llave → URL del Webhook.</s-para
 </s-stack>
 <s-paragraph>Luego pega aquí el secreto del webhook que te muestra pey.</s-paragraph>
 <s-password-field id="pey-whsec" label="Secreto del webhook (whsec_…)" autocomplete="off"></s-password-field>
-<s-stack direction="inline" gap="base" alignItems="center">
-<s-button id="pey-whsec-save" variant="primary">Guardar secreto</s-button>
-<s-badge id="pey-whsec-status" tone="$secret_tone" data-none="$secret_none">$secret_status</s-badge>
-</s-stack>
+<s-box><s-button id="pey-whsec-save" variant="primary">Guardar secreto</s-button></s-box>
 <s-paragraph id="pey-whsec-error" tone="critical"></s-paragraph>
+</s-stack></s-box>
+<s-box id="pey-whsec-more" display="$secret_done">
+<s-button id="pey-whsec-edit" variant="tertiary">Ver URL y cambiar secreto</s-button></s-box>
 </s-section>
 <s-section heading="3 · Prueba de $$0.01">
-<s-paragraph>Te enviamos un cobro de $$0.01 con tu propia llave. Apruébalo en tu app bancaria.</s-paragraph>
+<s-stack direction="inline" gap="small-200" alignItems="center">
+<s-box id="st-badge-box" display="$st_badge_shown">
+<s-badge id="st-badge" tone="$st_tone">$st_label</s-badge></s-box>
+<s-box id="st-spinner" display="$st_spinner">
+<s-spinner accessibilityLabel="Esperando aprobación"></s-spinner></s-box>
+<s-text id="st-status" fontVariantNumeric="tabular-nums" data-status="$st_status" data-labels="$st_labels"
+aria-live="polite">$st_message</s-text>
+</s-stack>
+<s-box id="st-detail" display="$st_open"><s-stack gap="base">
+<s-paragraph>Te enviamos un cobro de $$0.01 MXN con tu propia llave.
+Apruébalo en tu app bancaria.</s-paragraph>
 <s-paragraph color="subdued">Las ventas reales se activan cuando la prueba se completa.</s-paragraph>
 <s-text-field id="st-phone" label="Tu celular (10 dígitos)" inputmode="tel"></s-text-field>
-<s-stack direction="inline" gap="base" alignItems="center">
-<s-button id="st-send">Enviar prueba de $$0.01</s-button>
-<span id="st-badge"$st_badge_hidden><s-badge tone="success">Conectado</s-badge></span>
-</s-stack>
-<s-paragraph id="st-status" data-status="$st_status" aria-live="polite">$st_message</s-paragraph>
+<s-box><s-button id="st-send" variant="primary">Enviar prueba de $$0.01 MXN</s-button></s-box>
+</s-stack></s-box>
+<s-box id="st-more" display="$st_done">
+<s-button id="st-again" variant="tertiary">Repetir prueba</s-button></s-box>
 </s-section>
 </s-page>
 <script>
 // Inline is allowed: verify_app_home_req's CSP sets only frame-ancestors.
 // Responses go in via textContent only.
 // Each section saves its own field; POST /app/api/pey accepts either one.
-const saved = (el, text) => {
+const vis = (id, on) => { document.getElementById(id).display = on ? "auto" : "none"; };
+// A done step shows its success badge and folds its detail behind one tertiary button.
+const fold = (step, done) => {
+  vis(step + "-done", done);
+  vis(step + "-more", done);
+  vis(step + "-detail", !done);
+};
+for (const step of ["pey-key", "pey-whsec", "st"]) {
+  document.getElementById(step === "st" ? "st-again" : step + "-edit").addEventListener("click", () => {
+    vis(step + "-detail", true);
+    vis(step + "-more", false);
+  });
+}
+const saved = (step, text) => {
+  const el = document.getElementById(step + "-status");
   el.textContent = text;
-  el.tone = text === el.dataset.none ? "neutral" : "success";
+  fold(step, text !== el.dataset.none);
 };
 const saveField = (field, bodyKey) => {
   const btn = document.getElementById(field + "-save");
@@ -122,8 +157,8 @@ const saveField = (field, bodyKey) => {
         return;
       }
       input.value = "";
-      saved(document.getElementById("pey-key-status"), out.keyStatus);
-      saved(document.getElementById("pey-whsec-status"), out.secretStatus);
+      saved("pey-key", out.keyStatus);
+      saved("pey-whsec", out.secretStatus);
       shopify.toast.show("Guardado");
     } catch (e) {
       err.textContent = "No pudimos guardar. Intenta de nuevo.";
@@ -146,12 +181,18 @@ document.getElementById("pey-copy").addEventListener("click", async () => {
 (() => {
   const btn = document.getElementById("st-send");
   const out = document.getElementById("st-status");
+  const badge = document.getElementById("st-badge");
+  const labels = JSON.parse(out.dataset.labels);  // SELF_TEST_LABELS: status → [label, tone]
   const auth = async () => ({"Authorization": "Bearer " + (await shopify.idToken())});
   let timer = null;
   const show = (res) => {
+    const label = labels[res.status];
     out.textContent = res.message || "";
     out.dataset.status = res.status || "";
-    document.getElementById("st-badge").hidden = res.status !== "passed";
+    vis("st-badge-box", Boolean(label));
+    if (label) [badge.textContent, badge.tone] = label;
+    vis("st-spinner", res.status === "pending");
+    if (res.status === "passed") { vis("st-detail", false); vis("st-more", true); }
     clearTimeout(timer);
     if (res.status === "pending") timer = setTimeout(poll, 3000);
   };
@@ -221,10 +262,29 @@ def _claims_problem(claims: dict[str, Any], query: str) -> str | None:
     return None
 
 
+# UI standard (docs/features/merchant-onboarding.md): the product-wide label and badge tone per self-test
+# status. "none" has no badge; the specific reason stays in the status text.
+SELF_TEST_LABELS = {
+    "pending": ("Esperando aprobación", "info"),
+    "passed": ("Pagado", "success"),
+    "expired": ("Expiró", "warning"),
+    "failed": ("No se pudo cobrar", "critical"),
+}
+
+
+def _shown(on: bool) -> str:
+    """An `s-box` `display` value."""
+    return "auto" if on else "none"
+
+
 def render_page(item: dict[str, Any] | None, domain_name: str) -> str:
     """The page for a raw `Shops` item: statuses and last 4 only, never a secret, never a Pey call."""
     key_status, secret_status = pey_setup.statuses(item)
+    key_done, secret_done = key_status != pey_setup.KEY_NONE, secret_status != pey_setup.SECRET_NONE
     shop_key = (item or {}).get("shopKey", {}).get("S", "")
+    # The stored status only: rendering the page never calls Pey (the page's script polls).
+    st = self_test.view_raw(item)
+    label, tone = SELF_TEST_LABELS.get(st["status"], ("", "auto"))
     values = {
         "client_id": os.environ["SHOPIFY_CLIENT_ID"],
         "app_bridge": APP_BRIDGE,
@@ -232,14 +292,22 @@ def render_page(item: dict[str, Any] | None, domain_name: str) -> str:
         "webhook_url": f"https://{domain_name}/pey/webhooks/{shop_key}",
         "key_status": key_status,
         "key_none": pey_setup.KEY_NONE,
-        "key_tone": "neutral" if key_status == pey_setup.KEY_NONE else "success",
+        "key_done": _shown(key_done),
+        "key_open": _shown(not key_done),
         "secret_status": secret_status,
         "secret_none": pey_setup.SECRET_NONE,
-        "secret_tone": "neutral" if secret_status == pey_setup.SECRET_NONE else "success",
-        # The stored status only: rendering the page never calls Pey (the page's script polls).
-        **{f"st_{k}": v for k, v in self_test.view_raw(item).items()},
+        "secret_done": _shown(secret_done),
+        "secret_open": _shown(not secret_done),
+        "st_status": st["status"],
+        "st_message": st["message"],
+        "st_label": label,
+        "st_tone": tone,
+        "st_labels": json.dumps(SELF_TEST_LABELS, ensure_ascii=False),
+        "st_badge_shown": _shown(bool(label)),
+        "st_spinner": _shown(st["status"] == "pending"),
+        "st_done": _shown(st["status"] == "passed"),
+        "st_open": _shown(st["status"] != "passed"),
     }
-    values["st_badge_hidden"] = "" if values["st_status"] == "passed" else " hidden"  # a <span> attribute
     return PAGE.substitute({k: html.escape(v, quote=True) for k, v in values.items()})
 
 

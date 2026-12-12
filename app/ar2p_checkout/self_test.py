@@ -37,8 +37,8 @@ _MX = timezone(timedelta(hours=-6))  # Mexico City: UTC-6, no DST since 2022 (CL
 _AWS_CONFIG = Config(connect_timeout=1, read_timeout=2, retries={"max_attempts": 2, "mode": "standard"})
 
 # Spanish copy: docs/features/merchant-onboarding.md, "Copy (self-test)".
-MSG_PENDING = "Revisa tu celular y aprueba el cobro"
-MSG_PASSED = "✓ Prueba completada en {n} s"
+MSG_PENDING = "Revisa tu celular → Aprueba en tu banco → Listo"
+MSG_PASSED = "Cobro de $0.01 MXN recibido en {n} s."
 MSG_EXPIRED = "La prueba venció sin aprobarse. Envía otra."
 MSG_INVALID_STATE = "Tu cuenta CoDi aún no está activa en pey. Actívala en portal.pey.mx y vuelve a intentar."
 MSG_KEY_REJECTED = "pey rechazó la llave. Revisa que esté activa y cópiala de nuevo."
