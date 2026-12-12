@@ -174,9 +174,11 @@ without CoDi (or a wrong setup) fails on me, not on a buyer.
 **Routes** (app home, authenticated exactly like `POST /app/api/pey`: bearer ID token, same claim checks; a request
 without the bearer header → 405):
 
-- `POST /app/api/self-test` `{phone}` starts one. Order of checks: phone normalizes to 10 digits (else 400); first
-  resolve any pending test (as `GET`); shop `ACTIVE` with a saved `peyApiKey` (else 409); a test still in flight →
-  200 with its pending status and **no new push**; build the shop's client with `worker.pey_client(shop)` (so the
+- `POST /app/api/self-test` `{phone}` starts one. Order of checks: phone normalizes to 10 digits (else 400); shop
+  `ACTIVE` with a saved `peyApiKey` (else 409); a test still `PENDING` before its deadline → 200 with its pending
+  status and **no new push**. `POST` never polls Pey: a poll's retries could use up the 25 s Lambda before the push
+  (readiness N1, Dec 12). A `PENDING` test past its deadline is claimed over. Its CoDi request has already expired
+  at the bank, and the page's `GET` polls a live one; build the shop's client with `worker.pey_client(shop)` (so the
   dev simulator, the `peyLive` opt-in, the 0.01 MXN cap and the allowed-phone guard apply unchanged; a guard
   refusal → 409); claim the slot with **one conditional `UpdateItem`** (below); then `POST /codi/pn` for
   `0.01`, concept `Prueba AR2P`, `numRef` from `Shops.numRefSeq` (same counter as charges, bumped in the claim),

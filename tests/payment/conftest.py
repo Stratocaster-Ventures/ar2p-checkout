@@ -85,6 +85,12 @@ class FakePey:
     def get_transaction(self, transaction_id: str) -> Transaction:
         return Transaction(id=transaction_id, status=self.status, amount=self.paid_amount)  # type: ignore[arg-type]
 
+    def _guard_amount(self, centavos: int) -> None:  # the real client's stage guards (payment.guard_refuses)
+        pass
+
+    def _guard_phone(self, phone: str) -> None:
+        pass
+
     def close(self) -> None:
         pass
 

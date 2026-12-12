@@ -284,9 +284,10 @@ def start(shop: str, body: dict[str, Any]) -> tuple[int, dict[str, str]]:
         return 409, {"code": "shop_not_active", "message": MSG_NOT_ACTIVE}
     if "peyApiKey" not in item:
         return 409, {"code": "pey_not_configured", "message": MSG_NO_KEY}
-    item = refresh(item)
-    if item.get("selfTestStatus") == "PENDING":
+    if item.get("selfTestStatus") == "PENDING" and _now() <= int(item.get("selfTestDeadline", 0)):
         return 200, view(item)  # a double click: the test in flight, no second push
+    # No Pey poll here (readiness N1): its retries could eat the Lambda's 25 s before the push even starts.
+    # A stale PENDING past its deadline is simply claimed over by `_claim`; the page's GET polls a live one.
     try:
         pey = _client(item)  # before the claim: a config refusal leaves no PENDING behind
     except (PeyGuardError, shops.ShopNotFound):

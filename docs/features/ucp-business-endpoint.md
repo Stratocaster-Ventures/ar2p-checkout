@@ -30,7 +30,7 @@ token (uninstalled mid-request, dead refresh token) answers 404; a failed refres
 | AC1 (ar2p US-12) | Given a shop with `agentSalesEnabled`, when `GET /s/{shopKey}/ucp/profile` | It returns a profile valid against UCP 2026-08-25 `profile.json#business_schema`. It advertises `dev.ucp.shopping` (REST, endpoint `…/s/{shopKey}/ucp/v1`), `checkout`, `catalog.search`, `dev.ar2p.codi_approval`, `dev.ar2p.spending_mandate`, and the shop's `dev.ar2p.codi_push` handler (config valid against `business_config.json`). |
 | AC2 | Given a shop that is uninstalled, unknown, or has agent sales off | Every route answers 404. |
 | AC3 | Given an agent whose `UCP-Agent` `profile` isn't the configured platform, or no platform config at all | Every route except the profile answers 403, with no Shopify call (fail closed). |
-| AC4 | When `catalog/search {query}` | It returns only ACTIVE products on the Online Store, with variants available for sale, in MXN minor units, ≤ 10. Agent text can't add Shopify search filters. |
+| AC4 | When `catalog/search {query}` | It returns only ACTIVE products on the Online Store, with variants available for sale, in MXN minor units, ≤ 10. Agent text can't add Shopify search filters. No variant title or description is Shopify's placeholder `Default Title`. |
 | AC5 (ar2p US-02) | When `POST checkout-sessions` with variant ids and quantities | Line items, totals (subtotal, "Envío" flat shipping, total) and links come from Shopify's draft. Any price, title or total the agent sends is ignored. Quantity must be 1–10 and there are at most 10 lines. No stock is reserved. The response is valid against UCP `checkout.json` and our `response_config.json`. |
 | AC6 (ar2p US-13) | When `complete` carries a purchase authorization that fails any check | It returns `ucp.status: error` and `payment_failed` with the reason code. No order is created and no push is sent. The checks: signature, alg, kid, iss, `aud` ≠ this shop's handler, checkout binding, amount ≠ **Shopify's** draft total, currency, expired, lifetime > 600 s, phone binding ≠ the instrument phone, amount > `per_purchase`, a jti reused for a new request. |
 | AC7 | When `complete` is valid | The draft becomes one payment-pending order, and one push goes to the instrument phone with the shop's own key. The response is `complete_in_progress` with `dev.ar2p.codi_approval.await_bank_approval` (valid against `await_bank_approval.json`) and no `order`. |
@@ -50,6 +50,17 @@ token (uninstalled mid-request, dead refresh token) answers 404; a failed refres
 - Prod, shop without a passed $0.01 self-test (US-05), total > 0.01 MXN → `complete` answers `store_not_configured`
   (unrecoverable, "Esta tienda aún no termina su configuración de CoDi.") before the draft is completed: no order,
   no push. No gate outside prod.
+- A push the shop's own Pey client would refuse (total above `PEY_MAX_LIVE_AMOUNT` or a phone other than
+  `CODI_TEST_PHONE` outside prod, or no Pey key saved) → `complete` answers `payment_failed` (unrecoverable, "Esta
+  tienda no puede cobrar este pedido con CoDi ahora.") **before** the draft is completed: no order, no charge, no push.
+  It logs `ucp.guard_refused` with `reason` `guard_refused` or `pey_not_configured`. Before Dec 12 the draft became an
+  order first and the push was refused afterwards, which left an unpaid order behind (readiness F2). We chose to check
+  first rather than cancel the order afterwards: a check adds no Shopify mutation and creates nothing to clean up. The
+  check runs the client's own guards, so the cap and the allowlist live in one place. Repeating `complete` refuses
+  the same way.
+- Catalog: Shopify gives a product without options one variant titled `Default Title`. The variant's `title` becomes
+  the product title. Every variant's `description` is the product's description, or its title when that's empty. An
+  agent never reads `Default Title` aloud (Dec 12 rehearsal).
 
 
 ## Platform contract (for the MCP side)

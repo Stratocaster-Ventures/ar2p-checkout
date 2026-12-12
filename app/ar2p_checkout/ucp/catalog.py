@@ -15,6 +15,7 @@ from ar2p_checkout.ucp.common import UCP_VERSION, BusinessError, Ctx, UcpError
 
 MAX_RESULTS = 10
 MAX_QUERY = 100
+DEFAULT_VARIANT = "Default Title"  # Shopify's title for the one variant of a product without options
 _UNSAFE = re.compile(r"[^\w ]+", re.UNICODE)
 _SHOPIFY_FILTERS = "status:active published_status:online_store_channel"
 
@@ -46,6 +47,8 @@ def search(ctx: Ctx, body: dict[str, Any]) -> dict[str, Any]:
     for p in nodes:
         if p.get("status") != "ACTIVE" or not p.get("publishedAt"):  # on the Online Store, password or not
             continue
+        product_title = p.get("title") or ""
+        description = {"plain": (p.get("description") or product_title)[:1000]}
         variants = []
         for v in (p.get("variants") or {}).get("nodes") or []:
             if not v.get("availableForSale"):
@@ -54,9 +57,11 @@ def search(ctx: Ctx, body: dict[str, Any]) -> dict[str, Any]:
                 amount = shopify.cents(v.get("price"))
             except ValueError:
                 continue
+            # An agent reads these aloud: never Shopify's placeholder, and the product's text, not the title.
             title = v.get("title") or ""
+            title = product_title if title == DEFAULT_VARIANT else title
             variants.append(
-                {"id": v["id"], "title": title, "description": {"plain": title}, "price": _price(amount)}
+                {"id": v["id"], "title": title, "description": description, "price": _price(amount)}
             )
         if not variants:
             continue
@@ -64,8 +69,8 @@ def search(ctx: Ctx, body: dict[str, Any]) -> dict[str, Any]:
         products.append(
             {
                 "id": p["id"],
-                "title": p.get("title") or "",
-                "description": {"plain": (p.get("description") or "")[:1000]},
+                "title": product_title,
+                "description": description,
                 "price_range": {"min": _price(min(amounts)), "max": _price(max(amounts))},
                 "variants": variants,
             }

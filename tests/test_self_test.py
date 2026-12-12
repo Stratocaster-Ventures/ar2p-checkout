@@ -246,6 +246,18 @@ def test_permanent_poll_error_waits_for_the_deadline_then_expires(
 
 
 @respx.mock
+def test_start_never_polls_pey_before_its_push(ready: dict[str, Any]) -> None:
+    """Readiness N1: a poll's retries before the push could run the 25 s Lambda out mid-push."""
+    push = respx.post(f"{PEY}/codi/pn").mock(return_value=PUSH_OK)
+    poll = respx.get(f"{PEY}/transaction/txn-1").mock(side_effect=httpx.ConnectError("slow"))
+    start(ready)
+    assert start(ready)["json"]["status"] == "pending"  # in flight: no poll, no second push
+    set_row(ready, "SET selfTestDeadline = :d", {":d": {"N": str(int(time.time()) - 1)}})
+    assert start(ready)["json"]["status"] == "pending"  # stale: claimed over, one new push
+    assert poll.call_count == 0 and push.call_count == 2
+
+
+@respx.mock
 def test_status_requires_an_active_shop(ready: dict[str, Any]) -> None:
     ready["ddb"].update_item(
         TableName="Shops", Key={"shop": {"S": SHOP}}, UpdateExpression="SET #s = :u",

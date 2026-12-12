@@ -122,6 +122,13 @@ def _action(ctx: Ctx, item: dict[str, Any], c: Charge) -> dict[str, Any]:
     return {ACTION: [{"id": f"act_{c.charge_id}", "config": config}]}  # stable id: same Action every call
 
 
+# The live-test guard (cap / payer allowlist): plain words, so the agent doesn't blame the shopper's number.
+GUARD_REFUSED_MSG = (
+    "Esta tienda de prueba solo acepta cobros de $0.01 MXN a un número autorizado. "
+    "No se envió ninguna solicitud ni se cobró nada."
+)
+
+
 def _state(
     ctx: Ctx, item: dict[str, Any], c: Charge | None
 ) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
@@ -157,8 +164,7 @@ def _state(
         content = {
             "INVALID_STATE": "Esta tienda no puede cobrar con CoDi ahora.",
             # Our live-test guard refused it (cap or payer allowlist): don't let the agent blame the number.
-            "guard_refused": "Esta tienda de prueba solo acepta cobros de $0.01 MXN a un número autorizado. "
-            "No se envió ninguna solicitud ni se cobró nada.",
+            "guard_refused": GUARD_REFUSED_MSG,
         }.get(c.error or "", "No pudimos enviar la solicitud CoDi; revisa tu número.")
         # unrecoverable: no new request for the same order after a refusal in this version (Q-UCP-FAILED)
         return "incomplete", [msg("payment_failed", content, "unrecoverable", "$.payment")], {}
@@ -371,6 +377,17 @@ def _complete(ctx: Ctx, item: dict[str, Any], charge: Charge | None, body: dict[
         raise AuthError("AUTH_REPLAYED")  # a new CoDi request needs a new authorization
 
     if not item.get("orderId"):
+        if reason := payment.guard_refuses(deps, shop, draft.total, phone):
+            # Before the draft becomes an order: a push the client will refuse must not leave an unpaid order.
+            logger.warning("Push would be refused; no order placed", extra={"event": "ucp.guard_refused",
+                           "checkoutId": checkout_id, "shop": shop.shop, "reason": reason})  # fmt: skip
+            refusal = (
+                GUARD_REFUSED_MSG
+                if reason == "guard_refused"
+                else "Esta tienda no puede cobrar con CoDi ahora."
+            )
+            raise BusinessError("payment_failed", refusal,
+                                "unrecoverable")  # fmt: skip
         if not draft.pays_on_receipt:  # completing without terms would mark the order paid (S4): never
             raise BusinessError(
                 "store_not_configured", "Esta tienda no puede cobrar con CoDi ahora.", "unrecoverable"
