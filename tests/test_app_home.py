@@ -173,10 +173,12 @@ def test_page_shell_and_csp(aws: dict[str, Any]) -> None:
     assert "Conecta pey" not in body and "Paso" not in body
     for heading in ("1 · Conecta tu llave", "2 · Webhook", "3 · Prueba de $0.01"):
         assert f'<s-section heading="{heading}">' in body
-    # Nothing saved yet: neutral badges, no "Conectado".
-    assert 'id="pey-key-status" tone="neutral"' in body and "Aún no has guardado tu llave." in body
-    assert 'id="pey-whsec-status" tone="neutral"' in body
-    assert '<span id="st-badge" hidden>' in body
+    # Nothing saved yet: no success badge, every step's detail open, no self-test badge.
+    assert "Aún no has guardado tu llave." in body
+    for step in ("pey-key", "pey-whsec"):
+        assert f'id="{step}-done" display="none"' in body and f'id="{step}-detail" display="auto"' in body
+    assert 'id="st-badge-box" display="none"' in body and 'id="st-detail" display="auto"' in body
+    assert body.count('variant="primary"') == 3  # one primary action per step
     assert '<s-button id="pey-copy" icon="clipboard"' in body and "navigator.clipboard.writeText" in body
     assert "polaris-1.js" in headers["Link"]
 

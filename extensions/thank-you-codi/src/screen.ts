@@ -9,25 +9,39 @@ export interface ChargeView {
   expiresAt?: string;
 }
 
-/** Plain text, or a bold run (the shop name, the amount). */
+/** Plain text, or a bold run (the shop name). */
 export type Part = string | {strong: string};
 
-export type Screen =
-  | {kind: 'quiet'; text: string}
-  | {
-      kind: 'banner';
-      tone: 'info' | 'success' | 'warning' | 'critical';
-      heading: string;
-      body: Part[];
-      countdown?: string;
-      help?: boolean; // show the "¿Qué es CoDi?" disclosure
-    };
+export type Tone = 'info' | 'success' | 'warning' | 'critical';
 
+export interface Screen {
+  tone: Tone;
+  heading: string; // the shared status label (docs/features/thank-you-extension.md, "UI standard")
+  amount?: string; // "$1,234.56 MXN", shown after METHOD
+  body: Part[];
+  steps?: boolean; // show STEPS (the payer flow)
+  spinner?: boolean; // live: we're still polling
+  countdown?: string;
+  help?: boolean; // show the "¿Qué es CoDi?" disclosure
+}
+
+// The product-wide status vocabulary: same labels and tones as the AR2P landing, rules pages and pay widget.
+export const LABELS = {
+  waiting: {heading: 'Esperando aprobación', tone: 'info'},
+  paid: {heading: 'Pagado', tone: 'success'},
+  expired: {heading: 'Expiró', tone: 'warning'},
+  failed: {heading: 'No se pudo cobrar', tone: 'critical'},
+} as const satisfies Record<string, {heading: string; tone: Tone}>;
+
+export const METHOD = 'Pagar con CoDi (pey)';
+export const STEPS = 'Revisa tu celular → Aprueba en tu banco → Listo';
 export const HELP_SUMMARY = '¿Qué es CoDi?';
 export const HELP_TEXT = 'Pagos digitales de Banco de México, sin comisión, desde tu app bancaria.';
 
+/** "$1,234.56 MXN". */
 export function money(centavos: number): string {
-  return new Intl.NumberFormat('es-MX', {style: 'currency', currency: 'MXN'}).format(centavos / 100);
+  const n = new Intl.NumberFormat('es-MX', {style: 'currency', currency: 'MXN'}).format(centavos / 100);
+  return `${n} MXN`;
 }
 
 /** "m:ss" left until `expiresAt`, floored at 0:00; null without a parseable expiry. */
@@ -47,69 +61,59 @@ export function screen(
   if (view.status === 'loading' || view.status === 'none') return null;
   if (unreachable && view.status !== 'paid') {
     return {
-      kind: 'banner',
       tone: 'warning',
       heading: 'No pudimos consultar tu pago',
       body: ['Revisa tu app bancaria o contacta a la tienda.'],
     };
   }
-  const amount = view.amountCentavos ? money(view.amountCentavos) : '';
-  const forAmount: Part[] = amount ? [' por ', {strong: amount}] : [];
+  const amount = view.amountCentavos ? {amount: money(view.amountCentavos)} : {};
   const fromShop: Part[] = shopName ? [' de ', {strong: shopName}] : [];
   switch (view.status) {
     case 'pending': // CREATED: not sent yet, so never ask the buyer to approve anything
-      return {kind: 'quiet', text: 'Preparando tu solicitud CoDi…'};
+      return {...LABELS.waiting, ...amount, body: ['Preparando tu solicitud CoDi…'], spinner: true};
     case 'requested': {
       const left = countdown(view.expiresAt, now);
       return {
-        kind: 'banner',
-        tone: 'info',
-        heading: 'Revisa tu celular',
+        ...LABELS.waiting,
+        ...amount,
         body: [
           'Abre tu app bancaria y autoriza la solicitud de pago CoDi',
           ...fromShop,
-          ...forAmount,
           '. Nadie mueve tu dinero sin tu aprobación.',
         ],
+        steps: true,
+        spinner: true,
         ...(left === null ? {} : {countdown: `Vence en ${left}`}),
         help: true,
       };
     }
     case 'paid':
-      return {
-        kind: 'banner',
-        tone: 'success',
-        heading: 'Pagado',
-        body: ['Recibimos tu pago CoDi', ...forAmount, '. Tu pedido ya está pagado.'],
-      };
+      return {...LABELS.paid, ...amount, body: ['Recibimos tu pago CoDi. Tu pedido ya está pagado.']};
     case 'checking': // money may or may not have moved: neutral, never "paid" or "failed"
       return {
-        kind: 'banner',
-        tone: 'info',
-        heading: 'Estamos verificando tu pago',
-        body: ['La tienda revisará el estado de tu solicitud CoDi y te contactará si hace falta algo.'],
+        ...LABELS.waiting,
+        ...amount,
+        body: ['Estamos verificando tu pago. La tienda te contactará si hace falta algo.'],
       };
     case 'expired':
       return {
-        kind: 'banner',
-        tone: 'warning',
-        heading: 'La solicitud venció',
+        ...LABELS.expired,
+        ...amount,
         body: ['No se realizó ningún cargo. Contacta a la tienda para recibir una nueva solicitud.'],
       };
     case 'failed':
       return {
-        kind: 'banner',
-        tone: 'critical',
-        heading: 'No pudimos enviar la solicitud CoDi',
-        body: ['Verifica tu número o activa CoDi en tu app bancaria, y contacta a la tienda.'],
+        ...LABELS.failed,
+        ...amount,
+        body: ['No pudimos enviar la solicitud CoDi. Verifica tu número o activa CoDi en tu app bancaria.'],
         help: true,
       };
-    case 'refunded':
+    case 'refunded': // outside the four-label vocabulary on purpose: "Pagado" would be false here
       return {
-        kind: 'banner',
         tone: 'info',
         heading: 'Pago devuelto',
-        body: ['La tienda registró la devolución de tu pago CoDi', ...forAmount, '. Si tienes dudas, contáctala.'],
+        ...amount,
+        body: ['La tienda registró la devolución de tu pago CoDi. Si tienes dudas, contáctala.'],
       };
     default:
       return null; // a status this build doesn't know: show nothing rather than a wrong state

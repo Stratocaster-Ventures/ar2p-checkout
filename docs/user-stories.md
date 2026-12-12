@@ -59,12 +59,12 @@ As a merchant, I see every CoDi charge and act on the ones that need me.
 **US-10 Pay with CoDi at checkout** · [codi-checkout-payment](features/codi-checkout-payment.md) · shipped (PR #7); Thank-you block planned
 As a shopper, I choose "Pagar con CoDi (pey)" and get a payment request on my phone.
 - Given an MXN order with that method and a valid 10-digit phone, when I place it, then a CoDi request from the store
-  for the exact total reaches my bank app, and the Thank-you page shows **Revisa tu celular** with a countdown.
+  for the exact total reaches my bank app, and the Thank-you page shows **Esperando aprobación** with "Revisa tu celular → Aprueba en tu banco → Listo" and a countdown.
 
 **US-11 My order turns paid by itself** · [codi-checkout-payment](features/codi-checkout-payment.md) · shipped (PR #7); Thank-you block planned
 As a shopper, once I approve in my bank app, the store knows I paid.
 - Given I approve the request, when Pey confirms it, then the order is marked Paid in Shopify and the Thank-you page
-  shows **Pagado ✓** with the folio.
+  shows **Pagado** (the folio needs a reference field in `GET /ext/charges` first).
 - Given the confirmation webhook is lost, then the poll still marks it paid.
 - The order is marked paid exactly once, however many confirmations arrive.
 
@@ -77,7 +77,7 @@ As a shopper without a valid phone on the order, I enter it on the Thank-you pag
 
 **US-13 Resend when the request expires** · [codi-checkout-payment](features/codi-checkout-payment.md) · expiry shipped (PR #7); resend planned
 As a shopper who missed the request, I can ask for a new one.
-- Given no approval by the deadline, then the block shows **La solicitud venció** · "No se realizó ningún cargo." and
+- Given no approval by the deadline, then the block shows **Expiró** · "No se realizó ningún cargo." and
   **Reenviar solicitud**.
 - Given a request still pending for ≥ 60 s, then "¿No te llegó? Reenviar" appears; before 60 s it doesn't.
 - If the store couldn't confirm a request was sent (timeout), it never re-sends on its own.
