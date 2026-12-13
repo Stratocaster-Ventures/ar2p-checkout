@@ -2,12 +2,20 @@
 
 | | |
 |---|---|
-| **Status** | shipped (PR #8, 2026-12-01). No `cancel` route yet. Live check of RECEIPT terms: steps in [S04](../spikes/S04-draft-orders.md). |
-| **Code** | `app/ar2p_checkout/ucp/` (`api`, `auth`, `catalog`, `checkouts`, `store`, `admin`); `infra/ar2p_checkout_infra/ucp_api.py` |
-| **Related** | [architecture.md §4.2](../architecture.md); [reference/shopify.md §5, §6](../reference/shopify.md#5-draft-orders-agent-path); [ADR 005](../adr/005-uncertain-push-needs-attention.md), [008](../adr/008-push-intent-lease.md), [009](../adr/009-agent-orders-complete-with-receipt-terms.md); [codi-checkout-payment](codi-checkout-payment.md); US-16; Q-UCP-* |
+| **Status** | shipped (PR #8, 2026-12-01). Tier 0 (any UCP agent, AC13–AC21): in PR (S21). No `cancel` route yet. Live check of RECEIPT terms: steps in [S04](../spikes/S04-draft-orders.md). |
+| **Code** | `app/ar2p_checkout/ucp/` (`api`, `auth`, `catalog`, `checkouts`, `store`, `admin`, `limits`, `agent_profile`); `infra/ar2p_checkout_infra/ucp_api.py` |
+| **Related** | [architecture.md §4.2](../architecture.md); [reference/shopify.md §5, §6](../reference/shopify.md#5-draft-orders-agent-path); [ADR 005](../adr/005-uncertain-push-needs-attention.md), [008](../adr/008-push-intent-lease.md), [009](../adr/009-agent-orders-complete-with-receipt-terms.md), [014](../adr/014-open-tier-for-any-ucp-agent.md); [spike S21](../spikes/S21-open-codi-handler.md); [codi-checkout-payment](codi-checkout-payment.md); [merchant-onboarding §5](merchant-onboarding.md); US-16, US-17; Q-UCP-*, Q-S21-* |
 
 An AI agent, through the AR2P MCP server, searches a shop's catalog, opens a checkout over a Shopify **draft order**,
 and completes it with `dev.ar2p.codi_push`. `complete` reuses the checkout path's push and settle unchanged.
+
+Two trust tiers share the routes ([ADR 014](../adr/014-open-tier-for-any-ucp-agent.md)):
+
+- **Platform**: `UCP-Agent` is the configured AR2P platform. `complete` needs its ES256 purchase authorization
+  (spending mandate). Unchanged.
+- **Tier 0 (open)**: any other agent, or none, on a shop whose merchant turned on `agentOpenEnabled` (app home,
+  step 5). `complete` takes the `codi_phone` instrument alone; the payer's approval in their bank app is the consent.
+  A per-order cap and rate limits apply, and a claimed profile is verified but never raises the tier.
 
 ```
 agent ──UCP-Agent──▶ /s/{shopKey}/ucp/v1
@@ -29,7 +37,7 @@ token (uninstalled mid-request, dead refresh token) answers 404; a failed refres
 |---|---|---|
 | AC1 (ar2p US-12) | Given a shop with `agentSalesEnabled`, when `GET /s/{shopKey}/ucp/profile` | It returns a profile valid against UCP 2026-08-25 `profile.json#business_schema`. It advertises `dev.ucp.shopping` (REST, endpoint `…/s/{shopKey}/ucp/v1`), `checkout`, `catalog.search`, `dev.ar2p.codi_approval`, `dev.ar2p.spending_mandate`, and the shop's `dev.ar2p.codi_push` handler (config valid against `business_config.json`). |
 | AC2 | Given a shop that is uninstalled, unknown, or has agent sales off | Every route answers 404. |
-| AC3 | Given an agent whose `UCP-Agent` `profile` isn't the configured platform, or no platform config at all | Every route except the profile answers 403, with no Shopify call (fail closed). Exception (spike S21, ADR 014 proposed): a shop with `agentOpenEnabled` serves such agents as tier open; `complete` then takes the `codi_phone` instrument alone, capped at $2,000 MXN, no rate limits yet. |
+| AC3 (per tier) | Given an agent whose `UCP-Agent` `profile` isn't the configured platform (or no header, or no platform config) | Shop **without** `agentOpenEnabled`: every route except the profile answers 403 `agent_not_allowed`, with no Shopify call, no counter and no profile fetch (fail closed). Shop **with** it: the agent is served as tier 0 (AC13–AC21). The configured platform is always tier platform, on any shop. |
 | AC4 | When `catalog/search {query}` | It returns only ACTIVE products on the Online Store, with variants available for sale, in MXN minor units, ≤ 10. Agent text can't add Shopify search filters. No variant title or description is Shopify's placeholder `Default Title`. |
 | AC5 (ar2p US-02) | When `POST checkout-sessions` with variant ids and quantities | Line items, totals (subtotal, "Envío" flat shipping when a line ships, total) and links come from Shopify's draft. Any price, title or total the agent sends is ignored. Quantity must be 1–10 and there are at most 10 lines. No stock is reserved. The response is valid against UCP `checkout.json` and our `response_config.json`. |
 | AC6 (ar2p US-13) | When `complete` carries a purchase authorization that fails any check | It returns `ucp.status: error` and `payment_failed` with the reason code. No order is created and no push is sent. The checks: signature, alg, kid, iss, `aud` ≠ this shop's handler, checkout binding, amount ≠ **Shopify's** draft total, currency, expired, lifetime > 600 s, phone binding ≠ the instrument phone, amount > `per_purchase`, a jti reused for a new request. |
@@ -39,6 +47,16 @@ token (uninstalled mid-request, dead refresh token) answers 404; a failed refres
 | AC10 (US-13) | Given an expired request | `GET` shows `incomplete` with the recoverable `codi_request_expired`. `complete` with a **new** authorization sends one new push for the same order. The old authorization is refused with `AUTH_REPLAYED`. |
 | AC12 (ar2p US-01) | Given the variants' `inventoryItem.requiresShipping` (read with the sellability check, one query) | **No line ships** (e.g. "Prueba CoDi · un centavo" with *requires shipping* off): no address is needed; the draft has no shipping address unless the agent sent one, no shipping fee, and no `fulfillment` total; the checkout is `ready_for_complete`. **Any line ships** (physical or mixed cart) and no address yet: `incomplete` with the recoverable `missing` "Falta la dirección de envío." at `$.fulfillment`, the flat fee in the totals, and `complete` does nothing. An address sent for a cart that doesn't ship is accepted as before. |
 | AC11 | Given each push outcome | `INVALID_STATE` → `incomplete` + `payment_failed` (unrecoverable). A clean 429/503 → `incomplete` (recoverable), and `complete` again re-pushes. A timeout or 5xx → `complete_in_progress` with no Action and **never** a second push (charge NEEDS_ATTENTION, ADR 005). Less than 25 s left in the invocation → no push yet, `incomplete` (recoverable). |
+
+| AC13 (US-17) | Tier 0: an anonymous agent (no `UCP-Agent`) or one with a valid profile | profile → search → create → `complete` with one `codi_phone` instrument and no mandate → one push to that phone with the shop's own key → `complete_in_progress` with the `await_bank_approval` Action **and** an `info` message `await_bank_approval` ("Pide al comprador que apruebe la solicitud de pago CoDi en su app bancaria…") → Pey webhook → `GET` shows `completed` with `order`. |
+| AC14 | Tier 0, Shopify's draft total > the cap (`TIER0_MAX_CENTAVOS`, default 200000 = $2,000 MXN, stack context `tier0MaxCentavos`) | `payment_failed` (unrecoverable) "Este total necesita un agente con reglas de gasto (AR2P).", no order, no push, no rate budget spent. A total equal to the cap passes. |
+| AC15 | Tier 0 `complete`, before any order or push, in this order | Per checkout 3 pushes in total; per phone 3 per 10 min and 10 per day, across shops; per shop 30 per hour. The first full one answers `rate_limited` (recoverable) "Demasiadas solicitudes de cobro CoDi para este {checkout\|celular\|tienda}; intenta más tarde." with no order and no push. Attempts are counted, refused ones included. |
+| AC16 | Tier 0 `POST checkout-sessions` | 20 creates per 10 min per source IP (API Gateway `requestContext.http.sourceIp`; `X-Forwarded-For` is never read) → HTTP 429 `rate_limited` "Demasiados checkouts desde esta conexión; intenta en unos minutos." with `Retry-After`. |
+| AC17 | Tier 0 with a `UCP-Agent` profile | 60 requests per hour per claimed profile URL (search, create, update, complete; `GET` polling is not counted) → HTTP 429 `rate_limited` "Este agente hizo demasiadas solicitudes; intenta en una hora." |
+| AC18 | Tier 0 with a `UCP-Agent` profile (UCP 2026-08-25 overview, "Fetching") | We fetch it: https on 443, a DNS name, no redirects, every resolved address public (checked, then connected to by IP with Host and SNI), 3 s for the whole fetch including DNS, 128 KiB raw. We validate `ucp.version` (a date), `ucp.services`, `ucp.payment_handlers` and optional `keys[]`. Failure → `invalid_profile_url` 400, `profile_unreachable` 424 or `profile_malformed` 422, as the spec requires (MUST reject). Results are cached per instance: 5 min if good, 60 s if bad. A header with no `profile` member → 400 `invalid_profile_url`. |
+| AC19 | Counter store error (DynamoDB throttled, missing table, no `RATE_LIMITS_TABLE`) | Fail closed: create/search answer 503 `upstream_unavailable`; `complete` answers `payment_failed` (recoverable) "No pudimos enviar la solicitud ahora; intenta de nuevo en un minuto." with no order, no push. |
+| AC20 | Tier 0 request | Logs `ucp.tier0.request` (route, shop, `agentHost` or `anonymous`, `ipClass` `ipv4`/`ipv6`, never the IP); `ucp.tier0.push` (masked phone `55******78`, checkout, charge); `ucp.tier0.refused` (reason: `phone10m`, `phoneday`, `shophour`, `checkout`, `ip`, `profile`, or the profile error code); `ucp.tier0.limit_unavailable`. Metric `Tier0Pushes` → alarm `Tier0PushSpike` (> 20 in an hour, stage-wide). |
+| AC21 | Tier 0 `complete` repeated | Same as AC8: one push, one order; the counters are spent once (a repeat returns before the limits). |
 
 ## Edge cases
 - A crash after `draftOrderComplete`: the retry re-reads `draftOrder.order`.
@@ -63,6 +81,15 @@ token (uninstalled mid-request, dead refresh token) answers 404; a failed refres
   first rather than cancel the order afterwards: a check adds no Shopify mutation and creates nothing to clean up. The
   check runs the client's own guards, so the cap and the allowlist live in one place. Repeating `complete` refuses
   the same way.
+- Tier 0, the live guards: `PEY_MAX_LIVE_AMOUNT=0.01` and `CODI_TEST_PHONE` stay in force outside prod, so on dev
+  only the test phone at $0.01 can receive a tier-0 push (the guard refusal comes before the order, as above).
+- Tier 0 with `agentSalesEnabled` off: every route answers 404, flag or not.
+- Tier 0 counters are fixed windows: across a window boundary up to twice a limit can pass. The per-checkout counter
+  is one counter for the checkout's life (7 days).
+- Counter keys are `{limit}#{HMAC(subject)}#{window}`; the HMAC key is derived from the app's client secret, so
+  the table never holds a phone or an IP.
+- A tier-0 agent that claims the AR2P platform's profile URL is the platform tier: without the platform's JWS,
+  `complete` refuses (`AUTH_MISSING`).
 - Catalog: Shopify gives a product without options one variant titled `Default Title`. The variant's `title` becomes
   the product title. Every variant's `description` is the product's description, or its title when that's empty. An
   agent never reads `Default Title` aloud (Dec 12 rehearsal).
@@ -91,12 +118,20 @@ token (uninstalled mid-request, dead refresh token) answers 404; a failed refres
   - `phone_binding` = `"sha256:" + hex(sha256(sub + ":" + phone10))`
   - `mandate_limits.per_purchase` is an integer ≥ `amount`
 - **Key config:** CDK context → env, public data only: `ucp_platform_profile`, `ucp_platform_issuer`, `ucp_platform_jwks` (`{"keys":[{kty:EC, crv:P-256, alg:ES256, kid, x, y}]}`). These keys are not published in the business profile: there, `keys[]` is for the business's own keys.
+- **Tier 0 (any agent):** same routes and bodies, no `dev.ar2p.spending_mandate`, `UCP-Agent` optional. The store's
+  agents.md (when the flag is on) gives the exact steps. Poll `GET` every 2–3 s; never `complete` while
+  `complete_in_progress`.
 - **Refusal reasons**, sent in `messages[0].content` with code `payment_failed`: `AUTH_MISSING`, `AUTH_MALFORMED`, `AUTH_BAD_ALGORITHM`, `AUTH_UNKNOWN_KEY`, `AUTH_BAD_SIGNATURE`, `AUTH_WRONG_ISSUER`, `AUTH_WRONG_MERCHANT`, `AUTH_WRONG_CHECKOUT`, `AUTH_WRONG_AMOUNT`, `AUTH_WRONG_CURRENCY`, `AUTH_EXPIRED`, `AUTH_LIFETIME_TOO_LONG`, `AUTH_NOT_YET_VALID`, `AUTH_CLAIMS_INVALID`, `AUTH_OVER_PER_PURCHASE`, `AUTH_PHONE_MISMATCH`, `AUTH_REPLAYED`.
 
 
 ## Tests
 
 `tests/ucp/test_auth.py`, `test_checkouts.py`, `test_properties.py` (any sequence of complete/get → 1 push, 1 order,
-1 Action id), `test_api.py`; `tests/charges/test_repository.py`; `infra/tests/test_app_stack.py`. Every checkout
+1 Action id), `test_api.py`; `tests/charges/test_repository.py`; `infra/tests/test_app_stack.py`. Tier 0:
+`tests/ucp/test_open_tier.py` (the scripted anonymous and verified-profile agent end to end; flag off; cap boundary
+and override; each rate limit; `X-Forwarded-For` ignored; counter store down; no limiter; each bad profile, cached;
+a verified profile stays tier 0; idempotent complete; the platform path counts and fetches nothing) and
+`tests/ucp/test_agent_profile.py` (URL rules, special-use addresses incl. IPv4-mapped IPv6, connect-by-IP with Host,
+redirects, size cap, compression, malformed shapes, the deadline, the cache, the counters' windows and pepper). Every checkout
 response is validated offline against the vendored UCP 2026-08-25 schemas and `ar2p`'s handler schemas
 (`spec/vendor/`).

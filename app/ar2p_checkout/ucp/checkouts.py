@@ -21,18 +21,19 @@ from decimal import Decimal
 from typing import Any
 
 from aws_lambda_powertools import Logger
+from aws_lambda_powertools.metrics import MetricUnit
 
 from ar2p.phone import mask_phone
-from ar2p_checkout import payment
+from ar2p_checkout import payment, worker
 from ar2p_checkout.charges import Charge, ChargeError, State, ucp_status
 from ar2p_checkout.ucp import admin as shopify
+from ar2p_checkout.ucp import limits
 from ar2p_checkout.ucp.auth import AuthError, Authorization, verify
 from ar2p_checkout.ucp.common import (
     ACTION,
     AR2P_VERSION,
     HANDLER,
     MANDATE_EXT,
-    OPEN_MAX_CENTAVOS,
     PUSH_BUDGET,
     SESSION_TTL,
     UCP_VERSION,
@@ -43,6 +44,7 @@ from ar2p_checkout.ucp.common import (
     email,
     instrument_phone,
     msg,
+    open_max_centavos,
     parse_address,
     parse_lines,
 )
@@ -132,6 +134,14 @@ GUARD_REFUSED_MSG = (
 )
 
 
+TIER0_WAIT = (
+    "Pide al comprador que apruebe la solicitud de pago CoDi en su app bancaria. Consulta este checkout cada "
+    "pocos segundos hasta que diga completed; no lo vuelvas a completar mientras tanto."
+)
+TIER0_LIMITED = "Demasiadas solicitudes de cobro CoDi para este {what}; intenta más tarde."
+TIER0_UNAVAILABLE = "No pudimos enviar la solicitud ahora; intenta de nuevo en un minuto."
+
+
 def _state(
     ctx: Ctx, item: dict[str, Any], c: Charge | None
 ) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
@@ -199,6 +209,9 @@ def render(
         "status": status,
         "expires_at": item["expiresAt"],
     }
+    if ctx.tier == "open" and status == "complete_in_progress":
+        # Tier 0 negotiated no `dev.ar2p.codi_approval`: say in plain words what the Action means (ADR 014).
+        messages.append({"type": "info", "code": "await_bank_approval", "content": TIER0_WAIT})
     if messages:
         body["messages"] = messages
     return body | extra
@@ -360,7 +373,7 @@ def _authorize(ctx: Ctx, item: dict[str, Any], body: dict[str, Any], phone: str,
     if ctx.tier == "open":
         # No mandate: the payer's bank approval is the consent (handler spec, "Bind"). A fresh request id per
         # complete; the Charge FSM still allows one open push per checkout.
-        if total > OPEN_MAX_CENTAVOS:
+        if total > open_max_centavos():
             raise BusinessError("payment_failed", "Este total necesita un agente con reglas de gasto (AR2P).",
                                 "unrecoverable")  # fmt: skip
         return Authorization(mandate_id="", jti="t0_" + uuid.uuid4().hex, amount=total)
@@ -377,6 +390,37 @@ def _authorize(ctx: Ctx, item: dict[str, Any], body: dict[str, Any], phone: str,
         phone10=phone,
         now=ctx.deps.now(),
     )
+
+
+# Order: the narrowest key first, so a refused checkout or phone doesn't spend the shop's hourly budget.
+_TIER0 = (
+    (limits.CHECKOUT_TOTAL, "checkout", "checkout"),
+    (limits.PHONE_10M, "phone", "celular"),
+    (limits.PHONE_DAY, "phone", "celular"),
+    (limits.SHOP_HOUR, "shop", "tienda"),
+)
+
+
+def _tier0_limits(ctx: Ctx, checkout_id: str, phone: str) -> None:
+    """Count this push attempt against every tier-0 limit (S21). Refuse on the first one that is full, or
+    if the counter store fails (fail closed). Phones are keyed by HMAC, never stored."""
+    subjects = {"checkout": checkout_id, "phone": phone, "shop": ctx.shop.shop}
+    now = ctx.deps.now()
+    for lim, subject, what in _TIER0:
+        try:
+            allowed = ctx.limiter is not None and ctx.limiter.hit(lim, subjects[subject], now)
+        except limits.LimitUnavailable as e:
+            logger.error("Tier-0 limit store failed; push refused",
+                         extra={"event": "ucp.tier0.limit_unavailable", "shop": ctx.shop.shop,
+                                "reason": str(e)})  # fmt: skip
+            raise BusinessError("payment_failed", TIER0_UNAVAILABLE, path="$.payment") from None
+        if ctx.limiter is None:
+            raise BusinessError("payment_failed", TIER0_UNAVAILABLE, path="$.payment")
+        if not allowed:
+            logger.warning("Tier-0 limit reached", extra={"event": "ucp.tier0.refused", "reason": lim.name,
+                           "shop": ctx.shop.shop, "checkoutId": checkout_id,
+                           "phone": mask_phone(phone)})  # fmt: skip
+            raise BusinessError("rate_limited", TIER0_LIMITED.format(what=what), path="$.payment")
 
 
 def _complete(ctx: Ctx, item: dict[str, Any], charge: Charge | None, body: dict[str, Any]) -> dict[str, Any]:
@@ -397,6 +441,8 @@ def _complete(ctx: Ctx, item: dict[str, Any], charge: Charge | None, body: dict[
     auth = _authorize(ctx, item, body, phone, draft.total)
     if charge is not None and charge.state is State.EXPIRED and auth.jti == item.get("jti"):
         raise AuthError("AUTH_REPLAYED")  # a new CoDi request needs a new authorization
+    if ctx.tier == "open":
+        _tier0_limits(ctx, checkout_id, phone)  # before any order or push: a refusal leaves nothing behind
 
     if not item.get("orderId"):
         if reason := payment.guard_refuses(deps, shop, draft.total, phone):
@@ -474,6 +520,11 @@ def _complete(ctx: Ctx, item: dict[str, Any], charge: Charge | None, body: dict[
         logger.warning("Push deferred: not enough time left", extra={"event": "ucp.push_deferred",
                        "checkoutId": checkout_id, "chargeId": charge.charge_id})  # fmt: skip
         return render(ctx, ctx.store.get(checkout_id) or item, _charge(ctx, item))
+    if ctx.tier == "open":
+        worker.metrics.add_metric(name="Tier0Pushes", unit=MetricUnit.Count, value=1)
+        logger.info("Tier-0 push", extra={"event": "ucp.tier0.push", "shop": shop.shop,
+                    "checkoutId": checkout_id, "chargeId": charge.charge_id,
+                    "phone": mask_phone(phone)})  # fmt: skip
     try:
         # The phone is the verified instrument's, never the order's; agent orders always push (no autoSend).
         payment.push_charge(

@@ -1,6 +1,7 @@
 # 014: An open tier lets any UCP agent complete with a phone, behind a shop opt-in
 
-Status: proposed (Dec 12, 2026). Spike: [S21](../spikes/S21-open-codi-handler.md).
+Status: proposed (Dec 12, 2026; built in the S21 PR). Spike: [S21](../spikes/S21-open-codi-handler.md). Feature:
+[ucp-business-endpoint](../features/ucp-business-endpoint.md) AC3, AC13–AC21; [merchant-onboarding §5](../features/merchant-onboarding.md).
 
 ## Context
 
@@ -33,12 +34,23 @@ The risk is unsolicited push requests to phones that aren't the shopper's (spam)
   - the claim lease and the Charge FSM (one open push per checkout)
   - ADR 005
 - **Guardrails before any order or push:**
-  - a tier-open amount cap ($2,000 MXN by default, per shop, at most $5,000)
+  - a tier-open amount cap: $2,000 MXN by default, one stack value (`-c tier0MaxCentavos=…` →
+    `TIER0_MAX_CENTAVOS`). We dropped the per-shop cap the spike proposed: nothing needs it before a merchant asks.
   - rate limits per phone (3 per 10 min, 10 per day, across shops), per shop (30 per hour), per checkout (3 pushes
-    in total), per IP on create (20 per 10 min) and per claimed profile (60 per hour)
-  - abuse logs with a masked phone, plus a metric and an alarm
-- **The agent's identity is a key, not trust.** An agent may send no profile. When it sends one, we will fetch and
-  validate it as UCP requires, and use it only for rate limits and logs.
+    in total), per IP on create (20 per 10 min, API Gateway's `sourceIp`) and per claimed profile (60 per hour,
+    `GET` polling not counted, because the handler asks agents to poll every 2–3 s)
+  - counters: fixed windows in a `RateLimits` table, one conditional `ADD` each, keyed by an HMAC of the subject
+    (key derived from the app's client secret), so no phone or IP is stored. Attempts count, refused ones too. A
+    counter store error refuses (fail closed).
+  - abuse logs `ucp.tier0.*` with a masked phone, the claimed profile host and the IP family, plus the
+    `Tier0Pushes` metric and the `Tier0PushSpike` alarm (> 20 an hour)
+- **The agent's identity is a key, not trust.** An agent may send no profile (anonymous). When it sends one, we
+  fetch and validate it as UCP requires (https, no redirects, public IPs only, 3 s, 128 KiB, cached 5 min / 60 s)
+  and, as the spec says, refuse the request if that fails (`invalid_profile_url` 400, `profile_unreachable` 424,
+  `profile_malformed` 422). A valid profile is only a rate-limit key and a log field.
+- **The response says what to do.** A tier-0 `complete_in_progress` adds an `info` message `await_bank_approval`
+  ("Pide al comprador que apruebe…"), since the agent negotiated no `dev.ar2p.codi_approval`. The `ar2p` handler
+  spec now allows this open trust level (companion PR, Q-S21-NEGOTIATION answered).
 - **Discovery** is the store's agents.md section (ADR 013), which also serves `/llms.txt`.
 
 ## Alternatives
@@ -55,9 +67,8 @@ The risk is unsolicited push requests to phones that aren't the shopper's (spam)
 
 - An agent can make the shopper's phone receive a request from an opted-in store. The limits bound how many, and
   only the phone owner can pay.
-- New infra: a `RateLimits` DynamoDB table (TTL), a metric and an alarm. New UI: the app-home toggle and its copy.
-- The feature doc's AC3 changes from "every route 403" to "403 unless the shop opted in", and new ACs cover the
-  open tier.
-- The `ar2p` handler spec's "Unsupported" clause (SHOULD NOT advertise to platforms that didn't negotiate
-  `codi_approval`) needs an amendment for tier open (Q-S21-NEGOTIATION).
+- New infra: a `RateLimits` DynamoDB table (TTL `expiresAt`, UCP Lambda `UpdateItem` only), the `Tier0Pushes`
+  metric and the `Tier0PushSpike` alarm. New UI: the app-home switch (step 5) and an agents.md variant.
+- The feature doc's AC3 is per tier now, and AC13–AC21 cover the open tier.
+- Rollback is per shop: turn the switch off (or `agentOpenEnabled = false`); with the flag off the code is inert.
 - The live guards are untouched: outside prod, every open-tier push is still 0.01 MXN to `CODI_TEST_PHONE`.

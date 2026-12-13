@@ -8,8 +8,9 @@ API Gateway HTTP API (payload v2.0) → this Lambda. Routes:
 - `POST /app/api/pey`: save the shop's Pey key and webhook secret (`pey_setup`). A fetch from the page with
   `Authorization: Bearer <shopify.idToken()>`: the same verifier and claim checks; no token exchange.
 - `POST`/`GET /app/api/self-test`: start / poll the $0.01 self-test (`self_test`), authenticated the same way.
-- `GET /app/api/agents-md`: fetch the store's public `/agents.md` and look for our section (`agents_md`), same
-  auth. Served by the existing `GET /app/{proxy+}` route.
+- `GET /app/api/agents-md`: fetch the store's public `/agents.md` and compare our section with the one for the
+  shop's current flags (`agents_md`), same auth. Served by the existing `GET /app/{proxy+}` route.
+- `POST /app/api/agent-open`: turn the open tier on or off (`agentOpenEnabled`, ADR 014), same auth.
 
 ID token rules (shopify.dev "ID tokens", checked Dec 1, 2026): HS256 with the client secret; `exp` future,
 `nbf` past; `aud` = client id; `iss` and `dest` hostnames match. `shopifyapp` checks the signature
@@ -32,6 +33,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 from aws_lambda_powertools import Logger
 from botocore.config import Config
+from botocore.exceptions import ClientError
 from shopify_app.types import RequestInput, Res
 
 from ar2p_checkout import agents_md, pey_setup, self_test, shop_tokens
@@ -42,6 +44,7 @@ PATCH_ID_TOKEN_PATH = "/auth/patch-id-token"  # noqa: S105 - a URL path, not a s
 PEY_API_PATH = "/app/api/pey"
 SELF_TEST_PATH = "/app/api/self-test"
 AGENTS_MD_PATH = "/app/api/agents-md"
+AGENT_OPEN_PATH = "/app/api/agent-open"
 _SHOP_DOMAIN = re.compile(r"^[a-z0-9][a-z0-9-]*\.myshopify\.com$")
 _AWS_CONFIG = Config(connect_timeout=1, read_timeout=2, retries={"max_attempts": 2, "mode": "standard"})
 
@@ -144,6 +147,15 @@ archivo ya existe, reemplaza su contenido.</s-list-item>
 </s-stack></s-box>
 <s-box id="am-more" display="none">
 <s-button id="am-edit" variant="tertiary">Ver plantilla</s-button></s-box>
+</s-section>
+<s-section heading="5 · Cobros CoDi de cualquier agente">
+<s-stack gap="base">
+<s-switch id="ao-switch"
+label="Permitir que cualquier agente compatible con UCP envíe solicitudes de cobro CoDi"
+details="$ao_details" $ao_checked></s-switch>
+<s-box id="ao-sales-off" display="$ao_sales_off">
+<s-paragraph color="subdued">Las ventas con agentes aún no están activas en esta tienda.</s-paragraph></s-box>
+</s-stack>
 </s-section>
 </s-page>
 <script>
@@ -262,7 +274,7 @@ document.getElementById("pey-copy").addEventListener("click", async () => {
         headers: {"Authorization": "Bearer " + (await shopify.idToken())},
       });
       const body = await res.json();
-      if (body.status === "done" || !quiet) out.textContent = body.message || "";
+      if (["done", "outdated"].includes(body.status) || !quiet) out.textContent = body.message || "";
       fold("am", body.status === "done");
     } catch (e) {
       if (!quiet) out.textContent = "No pudimos revisar tu tienda. Intenta de nuevo.";
@@ -280,6 +292,33 @@ document.getElementById("pey-copy").addEventListener("click", async () => {
     }
   });
   verify(true);  // on load: a store that already has the section shows Listo without a click
+})();
+// Step 5: the open-tier switch. The agents.md section depends on it, so step 4 reopens with the new template.
+(() => {
+  const sw = document.getElementById("ao-switch");
+  sw.addEventListener("change", async () => {
+    const enabled = sw.checked;
+    sw.disabled = true;
+    try {
+      const res = await fetch("/app/api/agent-open", {
+        method: "POST",
+        headers: {"Authorization": "Bearer " + (await shopify.idToken()), "Content-Type": "application/json"},
+        body: JSON.stringify({enabled}),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(out.message || "");
+      document.getElementById("am-template").value = out.template;
+      document.getElementById("am-status").textContent =
+        "Tu plantilla cambió: cópiala de nuevo en agents.md.liquid.";
+      fold("am", false);
+      shopify.toast.show(out.message);
+    } catch (e) {
+      sw.checked = !enabled;
+      shopify.toast.show(e.message || "No pudimos guardar. Intenta de nuevo.", {isError: true});
+    } finally {
+      sw.disabled = false;
+    }
+  });
 })();
 </script>
 </body>
@@ -332,6 +371,51 @@ SELF_TEST_LABELS = {
 }
 
 
+# Spanish copy: docs/features/merchant-onboarding.md, section 5.
+MSG_AGENT_OPEN_BAD = "Indica si quieres activar o desactivar los cobros de cualquier agente."
+MSG_AGENT_OPEN_ON = "Cobros CoDi de cualquier agente activados."
+MSG_AGENT_OPEN_OFF = "Cobros CoDi de cualquier agente desactivados."
+AGENT_OPEN_DETAILS = (
+    "El comprador aprueba cada pago en su banco y aplican límites: un tope por pedido y un máximo de "
+    "solicitudes por celular."
+)
+
+
+def agent_open(shop: str, body: dict[str, Any], domain_name: str) -> tuple[int, dict[str, Any]]:
+    """(status, JSON body) for `POST /app/api/agent-open`: one conditional write, only while ACTIVE.
+    Twice = same state (last write wins)."""
+    enabled = body.get("enabled")
+    if not isinstance(enabled, bool):
+        return 400, {"code": "bad_body", "message": MSG_AGENT_OPEN_BAD}
+    try:
+        out = shop_tokens._ddb().update_item(
+            TableName=os.environ["SHOPS_TABLE_NAME"],
+            Key={"shop": {"S": shop}},
+            UpdateExpression="SET agentOpenEnabled = :e, agentOpenChangedAt = :at",
+            ConditionExpression="#s = :active",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={
+                ":e": {"BOOL": enabled},
+                ":at": {"S": datetime.now(UTC).isoformat()},
+                ":active": {"S": "ACTIVE"},
+            },
+            ReturnValues="ALL_NEW",
+        )
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+        logger.warning(
+            "Agent open refused", extra={"event": "shop.agent_open_refused", "code": "shop_not_active"}
+        )
+        return 409, {"code": "shop_not_active", "message": pey_setup.MSG_NOT_ACTIVE}
+    logger.info("Agent open changed", extra={"event": "shop.agent_open_changed", "enabled": enabled})
+    return 200, {
+        "enabled": enabled,
+        "template": agents_md.shop_template(out["Attributes"], domain_name),
+        "message": MSG_AGENT_OPEN_ON if enabled else MSG_AGENT_OPEN_OFF,
+    }
+
+
 def _shown(on: bool) -> str:
     """An `s-box` `display` value."""
     return "auto" if on else "none"
@@ -367,7 +451,10 @@ def render_page(item: dict[str, Any] | None, domain_name: str) -> str:
         "st_spinner": _shown(st["status"] == "pending"),
         "st_done": _shown(st["status"] == "passed"),
         "st_open": _shown(st["status"] != "passed"),
-        "agents_md": agents_md.template(f"https://{domain_name}/s/{shop_key}/ucp/profile"),
+        "agents_md": agents_md.shop_template(item, domain_name),
+        "ao_details": AGENT_OPEN_DETAILS,
+        "ao_checked": "checked" if (item or {}).get("agentOpenEnabled", {}).get("BOOL") is True else "",
+        "ao_sales_off": _shown((item or {}).get("agentSalesEnabled", {}).get("BOOL") is not True),
     }
     return PAGE.substitute({k: html.escape(v, quote=True) for k, v in values.items()})
 
@@ -433,10 +520,21 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         # Bearer only, like the other actions: a link can't make us fetch.
         if request["method"] != "GET" or not headers.get("authorization", "").startswith("Bearer "):
             return {"statusCode": 405, "headers": {}, "body": ""}
+        expected = agents_md.expected_section(shop_tokens.get(shop), event["requestContext"]["domainName"])
         return {
             "statusCode": 200,
             "headers": {"Content-Type": "application/json", "Cache-Control": "no-store"},
-            "body": json.dumps(agents_md.check(shop), ensure_ascii=False),
+            "body": json.dumps(agents_md.check(shop, expected), ensure_ascii=False),
+        }
+    if path == AGENT_OPEN_PATH:
+        # Bearer only, like the Pey save: a link can't change who may send pushes.
+        if request["method"] != "POST" or not headers.get("authorization", "").startswith("Bearer "):
+            return {"statusCode": 405, "headers": {}, "body": ""}
+        status, ao_out = agent_open(shop, _json_body(event), event["requestContext"]["domainName"])
+        return {
+            "statusCode": status,
+            "headers": {"Content-Type": "application/json", "Cache-Control": "no-store"},
+            "body": json.dumps(ao_out, ensure_ascii=False),
         }
 
     item = shop_tokens.get(shop)

@@ -59,7 +59,7 @@ flowchart LR
 
 | Component | Runtime | Responsibility | Status |
 |-----------|---------|----------------|--------|
-| App home | Lambda (Py) | Embedded admin (App Bridge + Polaris web components): onboarding, charges list, settings | PR #6 (install, token exchange, page shell); *Conecta pey* (Pey key + webhook secret, `POST /app/api/pey`) in PR; *Prueba de $0.01* (`GET`/`POST /app/api/self-test`, polls Pey; sends with the shop's own client, so the role may `kms:Decrypt` `peyApiKey`) in PR #22; *Hazte visible para agentes* (`GET /app/api/agents-md` via the `GET /app/{proxy+}` route: an unauthenticated GET of the store's public `/agents.md`, 5 s timeout, looking for our marker; no new route or permission) in PR #36; other pages planned |
+| App home | Lambda (Py) | Embedded admin (App Bridge + Polaris web components): onboarding, charges list, settings | PR #6 (install, token exchange, page shell); *Conecta pey* (Pey key + webhook secret, `POST /app/api/pey`) in PR; *Prueba de $0.01* (`GET`/`POST /app/api/self-test`, polls Pey; sends with the shop's own client, so the role may `kms:Decrypt` `peyApiKey`) in PR #22; *Hazte visible para agentes* (`GET /app/api/agents-md` via the `GET /app/{proxy+}` route: an unauthenticated GET of the store's public `/agents.md`, 5 s timeout, looking for our marker; no new route or permission) in PR #36; *Cobros CoDi de cualquier agente* (`POST /app/api/agent-open`, writes `agentOpenEnabled`; `agents-md` then compares the live section with the expected variant, `outdated` if different) in the S21 PR; other pages planned |
 | Shopify webhooks | Lambda (Py) | Verify HMAC, dedupe, enqueue. Topics: `orders/create`, `orders/cancelled`, `app/uninstalled`, GDPR ×3 | PR #1 |
 | Pey webhooks | Lambda (Py) | `POST /pey/webhooks/{shopKey}`: verify the Standard Webhooks signature with that shop's secret, dedupe by `webhook-id`, enqueue | PR #7 |
 | Extension API | Lambda (Py) | Thank-you block calls: status, confirm phone + send, resend, QR. Verifies the extension session token | planned |
@@ -152,6 +152,33 @@ with the `dev.ar2p.codi_approval` await-approval action. Pey's payment then sett
 ([ADR 009](adr/009-agent-orders-complete-with-receipt-terms.md)). Details and the draft-order mutations:
 [reference/shopify.md §5](reference/shopify.md#5-draft-orders-agent-path). Feature doc:
 [features/ucp-business-endpoint.md](features/ucp-business-endpoint.md) (PR #8).
+
+**Tier 0 (S21, [ADR 014](adr/014-open-tier-for-any-ucp-agent.md)).** On a shop with `agentOpenEnabled`, any other
+agent (or none) uses the same routes. `ucp/api.py` first logs `ucp.tier0.request`, verifies a claimed `UCP-Agent`
+profile (`ucp/agent_profile.py`: SSRF-safe fetch, per-instance cache) and counts it against the per-profile and,
+on create, per-IP limits. `complete` skips the JWS, checks the cap (`TIER0_MAX_CENTAVOS`), then counts the attempt
+per checkout, per phone and per shop **before** the guards, the order and the push (`ucp/limits.py`, table
+`RateLimits`). Any counter store error refuses. Everything downstream (self-test gate, guards, lease, Charge FSM,
+ADR 005) is unchanged.
+
+```mermaid
+sequenceDiagram
+  participant A as Any UCP agent
+  participant U as UcpApi (tier 0)
+  participant L as RateLimits
+  participant S as Shopify
+  participant P as Pey
+  A->>U: POST checkout-sessions (UCP-Agent optional)
+  U->>U: verify claimed profile (cached)
+  U->>L: ADD profile/h, IP creates/10 min
+  U->>S: draftOrderCreate
+  A->>U: POST …/complete (codi_phone, no mandate)
+  U->>U: total ≤ cap
+  U->>L: ADD checkout, phone/10 min, phone/day, shop/h
+  U->>S: draftOrderComplete
+  U->>P: POST /codi/pn (shop's own key)
+  U-->>A: complete_in_progress + Action + info "aprueba en tu banco"
+```
 
 ### 4.3 Compliance webhooks (GDPR)
 
@@ -260,15 +287,16 @@ Full API and idempotency details: [features/charge-state-machine.md](features/ch
 
 ## 7. Data model (DynamoDB, on demand)
 
-All four tables exist in CDK as of PR #4 (`Events` since PR #1). Prod: PITR on and `RETAIN`. Dev: PITR off and
+All five tables exist in CDK (four as of PR #4, `RateLimits` from S21) (`Events` since PR #1). Prod: PITR on and `RETAIN`. Dev: PITR off and
 `DESTROY`. Every key attribute is a string (PR #3 stores ISO-8601 UTC strings).
 
 | Table | PK | Key attributes | GSIs |
 |-------|----|----------------|------|
-| `Shops` | `shop` (myshopify domain) | `shopKey` (random 22-char, used in the Pey webhook path), `status` (`ACTIVE`/`UNINSTALLED`), `accessToken`† + `refreshToken`† + `tokenExpiresAt` + `refreshTokenExpiresAt` (1 h / 90 d expiring offline tokens), `scopes`, `installedAt` / `uninstalledAt` (epoch s; guard against a late uninstall, PR #6), `peyApiKey`†, `peyWebhookSecret`†, `peyKeyLast4`, `peyKeyVerified` (bool; true only after a live `GET /transaction/api-key`, in prod or on dev with `peyLive` (ADR 010)), `peyConfiguredAt` (ISO), `manualMethodName` (default `Pagar con CoDi (pey)`), `autoSend` (bool), `expirationSec` (≥ 360), `agentSalesEnabled`, `agentShippingFlat` (flat MXN shipping on agent orders, PR #8), `numRefSeq`, the $0.01 self-test (US-05, never the phone): `selfTestId` (`selftest_<hex>`, the Pey `metadata.chargeId`), `selfTestStatus` (`PENDING`/`PASSED`/`FAILED`/`EXPIRED`), `selfTestTxnId`, `selfTestError`, `selfTestStartedAt` / `selfTestDeadline` / `selfTestPassedAt` (epoch s; `selfTestPassedAt` opens real amounts in prod; saving a new key removes every `selfTest*` but the daily count), `selfTestSecondsToPaid`, `selfTestDay` (Mexico City date) + `selfTestStarts` (≤ 5 a day), `onboardingStep`, `createdAt`, `clientId` | `byShopKey` (`shopKey`) |
+| `Shops` | `shop` (myshopify domain) | `shopKey` (random 22-char, used in the Pey webhook path), `status` (`ACTIVE`/`UNINSTALLED`), `accessToken`† + `refreshToken`† + `tokenExpiresAt` + `refreshTokenExpiresAt` (1 h / 90 d expiring offline tokens), `scopes`, `installedAt` / `uninstalledAt` (epoch s; guard against a late uninstall, PR #6), `peyApiKey`†, `peyWebhookSecret`†, `peyKeyLast4`, `peyKeyVerified` (bool; true only after a live `GET /transaction/api-key`, in prod or on dev with `peyLive` (ADR 010)), `peyConfiguredAt` (ISO), `manualMethodName` (default `Pagar con CoDi (pey)`), `autoSend` (bool), `expirationSec` (≥ 360), `agentSalesEnabled`, `agentOpenEnabled` + `agentOpenChangedAt` (tier 0, app home step 5, S21), `agentShippingFlat` (flat MXN shipping on agent orders, PR #8), `numRefSeq`, the $0.01 self-test (US-05, never the phone): `selfTestId` (`selftest_<hex>`, the Pey `metadata.chargeId`), `selfTestStatus` (`PENDING`/`PASSED`/`FAILED`/`EXPIRED`), `selfTestTxnId`, `selfTestError`, `selfTestStartedAt` / `selfTestDeadline` / `selfTestPassedAt` (epoch s; `selfTestPassedAt` opens real amounts in prod; saving a new key removes every `selfTest*` but the daily count), `selfTestSecondsToPaid`, `selfTestDay` (Mexico City date) + `selfTestStarts` (≤ 5 a day), `onboardingStep`, `createdAt`, `clientId` | `byShopKey` (`shopKey`) |
 | `Charges` | `chargeId` (ULID) | `shop`, `source` (`CHECKOUT`/`AGENT`), `orderId` / `draftOrderId` / `checkoutId`, `orderKey` (`{shop}#{orderId}`), `orderName`, `amountCentavos`, `currency`, `phoneMasked`, `phoneEnc`†, `kind` (`PN`/`QR`), `numRef`, `concept`, `peyTransactionId`, `codiId`, `qrId`, `state`, `version`, `requestedAt`, `expiresAt`, `paidAt`, `settledAt`, `lastPolledAt`, `attempt`, `pushAttempt`, `pushLeaseUntil` (push-intent lease, ADR 008), `supersededBy`, `error` | `byOrder` (`orderKey`, `createdAt`), `byTxn` (`peyTransactionId`), `byStateDue` (`state`, `expiresAt`) sparse |
 | `Charges`, order record | `order#{shop}#{orderId}` | `headChargeId` (the one charge that may be `REQUESTED`), `settledBy` (the charge that marked the order paid), `settleLeaseUntil` (epoch seconds, number), `markAttemptedBy`. No `state`, so it stays out of `byStateDue`. Makes create, resend and settle atomic per order (PR #3). | — |
 | `Checkouts` | `checkoutId` (ULID) | `shop`, `draftOrderId`, `snapshot` (JSON: the line items and totals Shopify last calculated), `ready` (a shipping address is on the draft), `ships` (a line's `requiresShipping`; absent on older rows = true; no address needed when false), `createdAt`, `expiresAt`, `ttl` (epoch seconds = `expiresAt` + 7 d, PR #4), `updateLeaseUntil`; once completing: `jti` (the authorization behind the current request), `completeLeaseUntil`, `orderId`, `orderName`, `orderUrl`, `phoneLast4`. No address, email or full phone is stored (PR #8) | `byShop` |
+| `RateLimits` | `key` (`{limit}#{HMAC(subject)}#{window}`; limits `phone10m`, `phoneday`, `shophour`, `checkout` (one window), `ipcreate`, `profile`) | `n` (count, atomic `ADD` with `n < limit`), `expiresAt` (TTL, epoch s). The subject (phone, IP, profile URL, shop, checkout id) is HMAC-ed with a key derived from the app's client secret: no raw phone or IP. Only the UCP Lambda writes it (`UpdateItem`). S21 | — |
 | `Events` | `eventKey` (`pey#{webhook-id}` / `shopify#{X-Shopify-Webhook-Id}`) | `state` (`PENDING`/`DONE`), `leaseUntil`, `receivedAt`, `ttl` (7 d) | — |
 
 † = KMS-encrypted attribute: DynamoDB Binary holding a direct `kms:Encrypt` ciphertext under the stage CMK, with encryption context `{shop, attr}` (`attr` = the attribute name), so a blob copied to another shop or attribute won't decrypt. The key policy grants each Lambda role only the attributes it uses.
@@ -306,6 +334,7 @@ All four tables exist in CDK as of PR #4 (`Events` since PR #1). Prod: PITR on a
   | `SweepFailures` (worker) > 0 in 15 min | PR #7 |
   | `GdprNeedsHuman` (worker) > 0 in 5 min: a data request to compile, or a compliance job not applied | S6 PR |
   | UCP API errors > 0 in 5 min | UCP PR |
+  | `Tier0PushSpike`: `Tier0Pushes` (service `worker`) Sum over 1 h > 20, stage-wide | S21 PR |
   | `ShopifyWebhooks`, `PeyWebhooks`, `ExtApi`, `AppHome` errors > 0 in 5 min | ops-guards PR |
   | `webhook.signature_invalid` log events > 5 in 5 min, per webhook Lambda (metric filter, `AR2PCheckout/{stage}`) | ops-guards PR |
   | `webhook.enqueue_failed` > 0 in 5 min, per webhook Lambda (caught and answered 500, so Lambda errors miss it) | ops-guards PR |

@@ -31,8 +31,13 @@ answered, so nothing blocks. "J" = the maintainer, "A" = coding agent. IDs match
 | Q-GDPR-QUEUE | Queued `orders/create` jobs carry the raw order (buyer PII) in SQS and the DLQ (14 days) until they expire; a redact doesn't reach them | J | Left to expire; the runbook's DLQ steps never print bodies |
 | Q-UCP-AGENT-AUTH | `UCP-Agent` is only a claim. Verify UCP HTTP Message Signatures (`Signature` / `Signature-Input`, keys from the platform profile) on agent routes? | J | Allowlist by profile string. Drafts don't reserve stock. Money still needs the ES256 authorization. Stage throttling (PR #8) |
 | Q-S21-SHOPIFY-HANDLER | Can an app add its UCP payment handler to the shop's Shopify-managed UCP profile (`/.well-known/ucp`, `/api/ucp/mcp`)? shopify.dev documents none (S21) | J (Shopify) | No: discovery goes through agents.md only (ADR 014) |
-| Q-S21-NEGOTIATION | The `ar2p` handler spec says the business SHOULD NOT advertise the handler to a platform that didn't negotiate `dev.ar2p.codi_approval`. An anonymous agent negotiates nothing | J | Open tier: return the Action anyway and add an info `messages[]` entry with the approval instructions. Amend the spec after `feat/mcp-oauth` merges |
 | Q-S21-PEY-SPAM | Does pey (or Banxico's CoDi rules) restrict unsolicited request-to-pay pushes, or have a per-phone policy? | J (pey) | Our limits: 3 per 10 min and 10 per day per phone across shops, behind the merchant opt-in |
+| Q-S21-PROFILE-SIGNATURES | Tier 0 verifies a claimed profile's fetch and shape, not RFC 9421 request signatures, so a profile is still a claim (anyone can name someone else's URL) | J | Profile = rate-limit key only, never trust; signatures if a "verified" tier is ever added (ADR 014) |
+| Q-S21-PROFILE-SCHEMA | Profile validation is structural (`ucp.version` date, `services`, `payment_handlers`, `keys[]`), not the full `profile.json#platform_schema` (jsonschema isn't a runtime dependency); `version_unsupported` is never returned | A | Structural check; add the vendored schema if an agent sends a broken profile that passes |
+| Q-S21-PROFILE-CACHE | The profile cache (5 min good, 60 s bad) is per Lambda instance, so a cold instance refetches; an agent varying the URL makes a fetch per request (bounded by the stage throttle and 4 fetch threads) | A | Per instance; move to DynamoDB if fetch volume shows up in logs |
+| Q-S21-ANONYMOUS | UCP says platforms MUST send a profile, but doesn't say a business must refuse a request without one | J | Accept anonymous agents as tier 0 (ADR 014); refuse only a header that has no `profile` member |
+| Q-S21-LIMITS | Are 3/10 min and 10/day per phone, 30/h per shop, 20 creates/10 min per IP and 60/h per profile right for a live store? Counters are fixed windows (up to 2x across a boundary) | J (after the live test) | These numbers; tune by constants in `ucp/limits.py` |
+| Q-S21-PEPPER | Counter keys use an HMAC key derived from the Shopify client secret; rotating the secret resets every counter (≤ 1 day of history) | J | Accept the reset; a dedicated secret if rotations become frequent |
 | Q-S21-AGENT-POST | Can outside agents POST JSON to an arbitrary REST endpoint, or only call the store's MCP? | J (live test) | REST plus copy-paste JSON in agents.md. The UCP MCP binding is optional task T10 |
 | Q-S21-IDEMPOTENCY-KEY | The UCP REST table marks `Idempotency-Key` "Required" while its prose says "SHOULD support idempotency"; we ignore the header | J | Ignored: `complete` is idempotent by checkout state (AC8) |
 | Q-UCP-ABANDONED | An agent order whose request expired and was never resent stays payment-pending with stock committed. Cancel it with `orderCancel` after the final expiry? When? | J | Left pending; the merchant cancels by hand |
@@ -42,7 +47,6 @@ answered, so nothing blocks. "J" = the maintainer, "A" = coding agent. IDs match
 | Q-UCP-IDEMPOTENCY | UCP REST requires `Idempotency-Key` / `Request-Id`. We don't store keys, so a retried **create** makes a second draft. No money moves; `complete` is idempotent by design | J | Not enforced |
 | Q-UCP-REGION | `MailingAddressInput.province` (a name) is deprecated; `provinceCode` wants Shopify's zone code. Map Mexican state names to codes? | J | Code-shaped → `provinceCode`, otherwise `province` |
 | Q-UCP-CATALOG-SCHEMAS | `common/types/price_range.json` 404s on ucp.dev, so catalog responses can't be fully schema-validated offline | Recheck ucp.dev | Shape per the catalog search spec page |
-| Q-UCP-RATE | Protocol §1.7 step 4: a per-phone rate limit (3 per 10 min) | J | Not implemented |
 | Q-UCP-LATE-BOTH | A resend after expiry can leave both requests payable (pre-existing FSM rule). The second payment → NEEDS_ATTENTION and a manual refund. Look up the old transaction before resending? | J | No lookup |
 | Q-AGENTS-MD-B | Would Shopify grant `write_themes` + the theme-files exemption for writing one `templates/agents.md.liquid`, and what does App Store review require of apps that edit theme code? Is there (or will there be) an app hook into `agents.md`? | The maintainer asks Shopify (draft in `docs/drafts/`, not sent by us) | Merchant pastes the file ([ADR 013](adr/013-agents-md-delivery.md)) |
 | Q-AGENTS-MD-CACHE | How long does Shopify cache `/agents.md` after the merchant saves the template, and does a password-protected storefront always redirect it to `/password`? Also: the Liquid validator warns "Unknown object 'agents'" (its schema predates the object) | Save the template on the dev store and press *Verificar* | *Verificar* says "espera un minuto"; a final URL `/password` is read as password-protected |
@@ -107,6 +111,13 @@ Places where the planning docs and PR code (or two docs) disagree. Ported as-is,
 | C13 | PR #4 budget vs `ar2p` | Both stacks may create the account-wide `ar2p-monthly` budget | Q-BUDGET-OWNER |
 
 ## Answered
+
+Answered by S21 (Dec 12, 2026):
+
+| ID | Question | Answer |
+|----|----------|--------|
+| Q-S21-NEGOTIATION | The `ar2p` handler spec said the business SHOULD NOT advertise the handler to a platform that didn't negotiate `dev.ar2p.codi_approval` | Amended in the `ar2p` companion PR: an "open trust level" MAY complete with `codi_phone` alone; the business still returns the Action, SHOULD add an `info` message, and MUST cap the amount and rate-limit per phone. We return `info` `await_bank_approval` (ucp-business-endpoint AC13) |
+| Q-UCP-RATE | Protocol §1.7 step 4: a per-phone rate limit (3 per 10 min) | Built for tier 0 (`ucp/limits.py`, AC15): 3/10 min and 10/day per phone across shops. The mandate tier keeps the mandate's own limits |
 
 Planning-pack history: Q-NAME and Q-NS were decided Nov 30; see [ADR 003](adr/003-names-and-namespace.md).
 

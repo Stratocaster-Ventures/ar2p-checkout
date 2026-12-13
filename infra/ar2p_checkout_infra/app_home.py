@@ -1,5 +1,5 @@
 """App home Lambda and routes: `GET /app`, `GET /app/{proxy+}`, `GET /auth/patch-id-token`,
-`POST /app/api/pey`, `GET`/`POST /app/api/self-test`.
+`POST /app/api/pey`, `GET`/`POST /app/api/self-test`, `POST /app/api/agent-open`.
 
 Kept out of `app_stack.py` so parallel feature PRs don't collide in one file.
 """
@@ -100,7 +100,8 @@ class AppHome(Construct):
         integration = integrations.HttpLambdaIntegration("AppHomeIntegration", self.function)
         for path in ("/app", "/app/{proxy+}", "/auth/patch-id-token"):
             api.add_routes(path=path, methods=[apigw.HttpMethod.GET], integration=integration)
-        api.add_routes(path="/app/api/pey", methods=[apigw.HttpMethod.POST], integration=integration)
+        for path in ("/app/api/pey", "/app/api/agent-open"):
+            api.add_routes(path=path, methods=[apigw.HttpMethod.POST], integration=integration)
         api.add_routes(
             path="/app/api/self-test",
             methods=[apigw.HttpMethod.GET, apigw.HttpMethod.POST],

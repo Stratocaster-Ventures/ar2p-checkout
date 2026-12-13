@@ -62,7 +62,7 @@ Open the link, pick your store and approve the install.
    methods → *Create custom payment method*, named exactly **`Pagar con CoDi (pey)`**. The app finds its orders by
    that name. Make the phone field required at checkout. Exact text for the method:
    [reference/shopify.md §4](docs/reference/shopify.md#4-the-manual-payment-method).
-2. **Open the app** in your Shopify admin. Its page has four numbered steps; each shows **Listo** when done.
+2. **Open the app** in your Shopify admin. Its page has five numbered steps; steps 1 to 4 show **Listo** when done.
 
 | Step in the app | What you do |
 |-----------------|-------------|
@@ -70,6 +70,7 @@ Open the link, pick your store and approve the install.
 | **2 · Webhook** | Copy the URL the app shows into portal.pey.mx → Desarrollador → ⚙ en tu llave → URL del Webhook, then paste back the webhook secret (`whsec_…`). |
 | **3 · Prueba de $0.01** | Enter your own phone and approve the $0.01 MXN request in your bank app. In production, real amounts are charged only after this passes. |
 | **4 · Hazte visible para agentes** | Copy the `agents.md.liquid` template into your theme (Tienda online → Temas → Editar código → Templates), then press **Verificar**. It tells AI agents that your store takes CoDi. |
+| **5 · Cobros CoDi de cualquier agente** | Optional, off by default. Turn it on to let any UCP-compatible AI agent send CoDi requests for your store; the buyer still approves each payment in their bank app, with a per-order cap and per-phone limits. The agents.md template changes, so copy it again in step 4. |
 
 Optional: add the Thank-you block **CoDi: estado del pago** in the checkout editor, so the buyer sees the payment
 turn **Pagado** live ([thank-you-extension.md](docs/features/thank-you-extension.md)).

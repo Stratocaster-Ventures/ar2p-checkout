@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | Install by token exchange, app home skeleton, token refresh and `app/uninstalled`: shipped (PR #6, 2026-12-01). *Conecta pey* (wizard steps 1–2: Pey key + webhook secret): shipped (PR #12, 2026-12-02). *Prueba de $0.01* (step 5: `GET`/`POST /app/api/self-test`, prod gate on real amounts): shipped (PR #22, 2026-12-08). Numbered sections with a Copiar button and success badges: shipped (PR #30, 2026-12-08). UI standard (shared self-test labels and tones, spinner while waiting, done steps fold behind one tertiary button, one primary action per step, "$0.01 MXN"): shipped (PR #35, 2026-12-12). *4 · Hazte visible para agentes* (`agents.md.liquid` generator, `GET /app/api/agents-md`): shipped (PR #36, 2026-12-12). The app home now has four steps: 1 · Conecta tu llave, 2 · Webhook, 3 · Prueba de $0.01, 4 · Hazte visible para agentes. Wizard steps 3, 4, 6, progress bar, Cobros, Requieren atención and Ajustes pages: planned. |
-| **Code** | `app/ar2p_checkout/app_home.py` (`GET /app*`, `POST /app/api/pey`, `GET /auth/patch-id-token`), `app/ar2p_checkout/pey_setup.py` (validate, live key check, encrypted save), `app/ar2p_checkout/self_test.py` (step 5; gate in `payment.self_test_blocks`), `app/ar2p_checkout/agents_md.py` (section 4: template, merge, check), `app/ar2p_checkout/shop_tokens.py` (install, refresh, uninstall writes), `app/ar2p_checkout/shopify_webhooks.py` (`app/uninstalled`); spike [S02](../spikes/S02-install-token-exchange.md); other pages planned |
-| **Related** | [reference/shopify.md §1, §3, §8, §9](../reference/shopify.md); [ADR 002](../adr/002-each-merchant-uses-its-own-pey-key.md); US-01 to US-07, US-30; [ADR 013](../adr/013-agents-md-delivery.md); Q-AGENTS-MD-B, Q-AGENTS-MD-CACHE; Q-SHOP-MANUAL, Q-PCD, Q-ALLOWLIST, Q-SHOP-MULTIAPP-HMAC, Q-UNINSTALL-SKEW, Q-CLIENT-ID-CONFIG, Q-EXCHANGE-429, Q-REFRESH-ROTATION, Q-PEY-KEY-FORMAT, Q-PEY-NOT-CONFIGURED-RESEND; [ADR 010](../adr/010-live-pey-outside-prod-by-opt-in.md) |
+| **Status** | Install by token exchange, app home skeleton, token refresh and `app/uninstalled`: shipped (PR #6, 2026-12-01). *Conecta pey* (wizard steps 1–2: Pey key + webhook secret): shipped (PR #12, 2026-12-02). *Prueba de $0.01* (step 5: `GET`/`POST /app/api/self-test`, prod gate on real amounts): shipped (PR #22, 2026-12-08). Numbered sections with a Copiar button and success badges: shipped (PR #30, 2026-12-08). UI standard (shared self-test labels and tones, spinner while waiting, done steps fold behind one tertiary button, one primary action per step, "$0.01 MXN"): shipped (PR #35, 2026-12-12). *4 · Hazte visible para agentes* (`agents.md.liquid` generator, `GET /app/api/agents-md`): shipped (PR #36, 2026-12-12). *5 · Cobros CoDi de cualquier agente* (open-tier switch, `POST /app/api/agent-open`, agents.md open variant, `outdated` check): in PR (S21). The app home now has five steps: 1 · Conecta tu llave, 2 · Webhook, 3 · Prueba de $0.01, 4 · Hazte visible para agentes, 5 · Cobros CoDi de cualquier agente. Wizard steps 3, 4, 6, progress bar, Cobros, Requieren atención and Ajustes pages: planned. |
+| **Code** | `app/ar2p_checkout/app_home.py` (`GET /app*`, `POST /app/api/pey`, `POST /app/api/agent-open`, `GET /auth/patch-id-token`), `app/ar2p_checkout/pey_setup.py` (validate, live key check, encrypted save), `app/ar2p_checkout/self_test.py` (step 5; gate in `payment.self_test_blocks`), `app/ar2p_checkout/agents_md.py` (section 4: template and its open variant, merge, check), `app/ar2p_checkout/shop_tokens.py` (install, refresh, uninstall writes), `app/ar2p_checkout/shopify_webhooks.py` (`app/uninstalled`); spike [S02](../spikes/S02-install-token-exchange.md); other pages planned |
+| **Related** | [reference/shopify.md §1, §3, §8, §9](../reference/shopify.md); [ADR 002](../adr/002-each-merchant-uses-its-own-pey-key.md); US-01 to US-07, US-30; [ADR 013](../adr/013-agents-md-delivery.md); [ADR 014](../adr/014-open-tier-for-any-ucp-agent.md), spike [S21](../spikes/S21-open-codi-handler.md); Q-AGENTS-MD-B, Q-AGENTS-MD-CACHE; Q-SHOP-MANUAL, Q-PCD, Q-ALLOWLIST, Q-SHOP-MULTIAPP-HMAC, Q-UNINSTALL-SKEW, Q-CLIENT-ID-CONFIG, Q-EXCHANGE-429, Q-REFRESH-ROTATION, Q-PEY-KEY-FORMAT, Q-PEY-NOT-CONFIGURED-RESEND; [ADR 010](../adr/010-live-pey-outside-prod-by-opt-in.md) |
 
 The merchant installs the app from a custom install link, connects their own Pey key, sets up the manual payment
 method, proves it works with a $0.01 self-test, publishes a CoDi section in the store's `agents.md`, and then
@@ -297,7 +297,15 @@ section between `<!-- ar2p:start -->` and `<!-- ar2p:end -->`: *## Pagar con CoD
 paragraph for agents. It says (a) any agent can build the cart on the store's own UCP/MCP endpoint and give the
 shopper `continue_url`, where they pick "Pagar con CoDi (pey)" and approve in their bank app; (b) agents with the AR2P
 MCP server (`https://app.ar2p.dev/mcp`) can pay in-chat within the shopper's spending rules, with this shop's AR2P UCP
-profile `https://{APP_HOST}/s/{shopKey}/ucp/profile` and handler `dev.ar2p.codi_push`. No PII, phones or secrets:
+profile `https://{APP_HOST}/s/{shopKey}/ucp/profile` and handler `dev.ar2p.codi_push`. With the section 5 switch on
+(`agentOpenEnabled`), the section is the **open variant** instead (`section(url, handler_id, open=True)`, same
+markers): the REST steps any UCP agent follows to pay with CoDi itself (profile, optional `catalog/search`, create
+`checkout-sessions`, `complete` with one `codi_phone` instrument whose `handler_id` is this shop's
+`codi_push_{shop}`, poll every ~3 s until `completed` without completing again while `complete_in_progress`, tell the
+buyer to approve in their bank app), plus "No compartas enlaces de pago", the `UCP-Agent` header, a line on the
+per-order cap and per-phone limits (no numbers), and the `continue_url` hand-off as the alternative. The endpoint is
+the profile URL with `/profile` replaced by `/v1`. The instrument JSON is the `ar2p` handler spec's step 4 shape. The
+off variant is byte-for-byte the pre-S21 section. No PII, phones or secrets:
 the file is public and cached. `agents_md.merge(existing, url)` inserts our section or replaces only what's between
 the markers (twice = same output); `template` is `merge` over Shopify's default.
 
@@ -312,12 +320,14 @@ and answers 200 `{status, message}`, `Cache-Control: no-store`:
 
 | Result | When | `status` |
 |--------|------|----------|
-| Listo | 200 and the body contains `<!-- ar2p:start -->` | `done` |
+| Listo | 200 and our section (marker to marker, whitespace and line endings normalized) equals the one for the shop's current `agentOpenEnabled` | `done` |
+| Other version | 200 with our start marker, but the section differs (the switch changed since the paste, or an older template) | `outdated` |
 | Storefront password | the final URL is `/password` (checked before the body) | `password` |
 | Not there yet | 200 without the marker (Shopify's default, or the merchant's own file) | `missing` |
 | Error | timeout, network error, any other status | `error` |
 
-Nothing is stored; the result is recomputed each time. Log: `shop.agents_md_checked` with `result` only.
+The handler loads the shop's row (`shop_tokens.get`) to build the expected section. On load, `outdated` shows its
+message without a click. Nothing is stored; the result is recomputed each time. Log: `shop.agents_md_checked` with `result` only.
 
 ### Acceptance criteria (section 4)
 
@@ -358,6 +368,50 @@ Nothing is stored; the result is recomputed each time. Log: `shop.agents_md_chec
 | `missing` | Aún no encontramos la sección de CoDi en tu agents.md. Si acabas de guardarla, espera un minuto y vuelve a verificar. |
 | `password` | Tu tienda tiene contraseña, así que los agentes no pueden leer tu agents.md. Quítala en Tienda online → Preferencias cuando abras tu tienda. |
 | `error` / network | No pudimos revisar tu tienda. Intenta de nuevo. |
+| `outdated` | Tu agents.md tiene otra versión de la sección de CoDi. Copia la plantilla de nuevo y guárdala. |
+
+## *Cobros CoDi de cualquier agente* (section 5, S21)
+
+**Why.** [ADR 014](../adr/014-open-tier-for-any-ucp-agent.md): any UCP agent, not only the AR2P platform, may
+complete a checkout with the `codi_phone` instrument alone, but only on a shop that opted in, because the pushes go
+out under the merchant's name and Pey key. Off by default.
+
+**The page.** Section 5 holds one Polaris `s-switch` (label and `details` below), checked from the stored
+`agentOpenEnabled` (`BOOL`; missing = off). If `agentSalesEnabled` isn't true, a subdued line says agent sales
+aren't active yet. On change the page POSTs, shows the response `message` as a toast, puts the returned template into
+section 4's text area, reopens section 4 with "Tu plantilla cambió: cópiala de nuevo en agents.md.liquid.", and on
+any error reverts the switch and shows the error as an error toast.
+
+**`POST /app/api/agent-open`** (Bearer-only like `POST /app/api/pey`; same ID-token and claim checks; not `POST`
+or no bearer → 405; bad token → 401). Body `{"enabled": true|false}`: anything but a JSON bool → 400 `bad_body`,
+nothing written. One conditional `update_item` on the `Shops` row, `SET agentOpenEnabled, agentOpenChangedAt`
+(ISO), `ConditionExpression status = ACTIVE` (uninstalled or never installed → 409 `shop_not_active`, no row
+created). Twice = same state (last write wins). 200 `{enabled, template, message}`: `template` is the full
+`agents.md.liquid` for the new state. Log `shop.agent_open_changed` with `enabled` (and `shop`);
+`shop.agent_open_refused` on 409. Existing grants (Shops `GetItem`/`UpdateItem`) cover it.
+
+### Acceptance criteria (section 5)
+
+| # | Given | When | Then |
+|---|-------|------|------|
+| AC44 | an installed shop that never opted in | `GET /app` | section 5 with the switch off; the agents.md template is the pre-S21 section |
+| AC45 | an installed shop | `POST /app/api/agent-open` `{"enabled": true}` | `agentOpenEnabled = true`, `agentOpenChangedAt` set; 200 with the open-variant template; the page renders the switch on |
+| AC46 | the switch on | `POST` `{"enabled": false}` | `agentOpenEnabled = false`; the template is the pre-S21 one again |
+| AC47 | a non-bool `enabled`, `GET`, a query `id_token`, or an uninstalled shop | `/app/api/agent-open` | 400 / 405 / 405 / 409, nothing written |
+| AC48 | the live agents.md has our section for the other switch state | `GET /app/api/agents-md` | 200 `outdated` |
+
+### Copy (section 5, exact strings)
+
+| Where | Text |
+|-------|------|
+| Section heading | 5 · Cobros CoDi de cualquier agente |
+| Switch label | Permitir que cualquier agente compatible con UCP envíe solicitudes de cobro CoDi |
+| Switch details | El comprador aprueba cada pago en su banco y aplican límites: un tope por pedido y un máximo de solicitudes por celular. |
+| Note when agent sales are off (subdued) | Las ventas con agentes aún no están activas en esta tienda. |
+| Toast: on / off | Cobros CoDi de cualquier agente activados. / Cobros CoDi de cualquier agente desactivados. |
+| Section 4 status after a change | Tu plantilla cambió: cópiala de nuevo en agents.md.liquid. |
+| Error: not a bool (400) | Indica si quieres activar o desactivar los cobros de cualquier agente. |
+| Error: shop not active (409) / network | Abre la app de nuevo desde tu admin de Shopify. / No pudimos guardar. Intenta de nuevo. |
 
 ## Copy (exact strings)
 
@@ -437,4 +491,14 @@ Nothing is stored; the result is recomputed each time. Log: `shop.agents_md_chec
   `/password`, even with the marker on that page) / `error` (timeout, 503, 404), follows a primary-domain redirect;
   9 bad ID tokens → 401 and a query token or `POST` → 405, with no fetch; the page shows section 4 with this shop's
   `shopKey`. `tests/test_app_home.py`: four numbered sections, four primary buttons.
+- S21 (`tests/test_agents_md.py`): the off variant equals a verbatim snapshot of the pre-S21 section; the open
+  variant has the profile URL, the `/v1` catalog, create, complete and get routes, `dev.ar2p.codi_push`, the handler
+  id, `codi_phone`, `complete_in_progress`, the `UCP-Agent` line, `continue_url` and "no compartas enlaces de pago",
+  no 10-digit number and no Liquid tag; its complete JSON parses into one instrument of the handler spec's shape;
+  `merge` switches variants both ways and is idempotent; `check` → `done` / `outdated` for all four (stored, pasted)
+  combinations, `done` with CRLF and trailing spaces, `missing` for either flag. (`tests/test_app_home.py`): section
+  5 renders off by default with the agent-sales note; `POST true` stores `BOOL true` + `agentOpenChangedAt`, returns
+  the open template, twice → same, the page renders it checked; `POST false` returns the pre-S21 template; 5
+  non-bool bodies → 400 and nothing written; `GET` or a query token → 405; unknown or uninstalled shop → 409 and no
+  row created.
 - Planned: pending charges on uninstall (E10). UI copy checked against this doc.

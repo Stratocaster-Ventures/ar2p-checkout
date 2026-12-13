@@ -86,6 +86,7 @@ def _keys(key_schema: list[dict[str, str]]) -> tuple[str, ...]:
             None,
         ),
         ("Checkouts", "checkoutId", {"byShop": ("shop",)}, "ttl"),
+        ("RateLimits", "key", {}, "expiresAt"),  # tier-0 counters (S21)
     ],
 )
 def test_table_keys_and_gsis(
@@ -102,7 +103,7 @@ def test_table_keys_and_gsis(
 def test_pitr_and_retain_on_prod_only(dev: Template, prod: Template) -> None:
     for template, on, policy in ((prod, True, "Retain"), (dev, False, "Delete")):
         tables = template.find_resources("AWS::DynamoDB::GlobalTable")
-        assert len(tables) == 4
+        assert len(tables) == 5
         for table in tables.values():
             assert table["DeletionPolicy"] == policy
             (replica,) = table["Properties"]["Replicas"]
@@ -233,8 +234,9 @@ def test_alarms_notify_alerts_topic(dev: Template, prod: Template) -> None:
         (topic,) = template.find_resources("AWS::SNS::Topic")
         template.resource_count_is("AWS::SNS::Subscription", 0)  # Jose subscribes after deploy
         alarms = template.find_resources("AWS::CloudWatch::Alarm").values()
-        # DLQ, ChargeNeedsAttention, sweeps, GdprNeedsHuman, errors on 6 functions, 2 x (enqueue, signature)
-        assert len(alarms) == 14
+        # DLQ, ChargeNeedsAttention, sweeps, GdprNeedsHuman, errors on 6 functions, 2 x (enqueue, signature),
+        # Tier0PushSpike (S21)
+        assert len(alarms) == 15
         for alarm in alarms:
             assert alarm["Properties"]["AlarmActions"] == [{"Ref": topic}]
     dev.has_resource_properties(
@@ -360,7 +362,25 @@ def test_ucp_routes_lambda_and_least_privilege(dev: Template, prod: Template) ->
     env = fn["Properties"]["Environment"]["Variables"]
     assert "PEY_BASE_URL" not in env and "PEY_MAX_LIVE_AMOUNT" not in env  # prod: the client's own guards
     assert env["UCP_PLATFORM_JWKS"] == '{"keys": []}'  # no context → fails closed
+    assert env["TIER0_MAX_CENTAVOS"] == "200000" and "RATE_LIMITS_TABLE" in env  # tier 0 (S21)
+    assert synth_env("dev", tier0MaxCentavos="50000")["TIER0_MAX_CENTAVOS"] == "50000"
     role = _role_logical_id(dev, "UcpApiServiceRole")
+    tables = dev.find_resources("AWS::DynamoDB::GlobalTable")
+    limits_table = next(lid for lid in tables if lid.startswith("RateLimits"))
+    on_limits = {
+        a
+        for p in dev.find_resources("AWS::IAM::Policy").values()
+        if {"Ref": role} in p["Properties"]["Roles"]
+        for s in p["Properties"]["PolicyDocument"]["Statement"]
+        if limits_table in json.dumps(s["Resource"])
+        for a in _as_list(s["Action"])
+    }
+    assert on_limits == {"dynamodb:UpdateItem"}  # counters only; no read, no delete
+    dev.has_resource_properties(
+        "AWS::CloudWatch::Alarm",
+        {"MetricName": "Tier0Pushes", "Namespace": "AR2PCheckout/dev", "Threshold": 20, "Period": 3600,
+         "Dimensions": [{"Name": "service", "Value": "worker"}]},
+    )  # fmt: skip
     actions = {
         a
         for p in dev.find_resources("AWS::IAM::Policy").values()
@@ -379,12 +399,23 @@ def test_ucp_routes_lambda_and_least_privilege(dev: Template, prod: Template) ->
     }
 
 
+def synth_env(stage: str, **ctx: str) -> dict[str, str]:
+    t = synth(stage, **ctx)
+    (fn,) = [
+        f
+        for f in t.find_resources("AWS::Lambda::Function").values()
+        if f["Properties"]["Handler"] == "ar2p_checkout.ucp.api.handler"
+    ]
+    return dict(fn["Properties"]["Environment"]["Variables"])
+
+
 def test_app_home_routes_and_least_privilege(dev: Template) -> None:
     for route in (
         "GET /app",
         "GET /app/{proxy+}",
         "GET /auth/patch-id-token",
         "POST /app/api/pey",
+        "POST /app/api/agent-open",
         "GET /app/api/self-test",
         "POST /app/api/self-test",
     ):
