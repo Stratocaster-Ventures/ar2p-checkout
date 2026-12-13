@@ -127,7 +127,7 @@ As a shopper talking to an AI agent, I can buy from a store and approve the CoDi
   address and I pay no shipping; given something ships and I gave no address, then the agent is told
   "Falta la dirección de envío." and asks me for it before paying.
 
-**US-17 Any UCP agent can request a CoDi payment; I approve it in my bank** · [ucp-business-endpoint](features/ucp-business-endpoint.md) AC13–AC21 · in PR #42 (S21)
+**US-17 Any UCP agent can request a CoDi payment; I approve it in my bank** · [ucp-business-endpoint](features/ucp-business-endpoint.md) AC13–AC22 · in PR #42 (S21)
 As a shopper using any agent that speaks UCP (with nothing from AR2P installed), I can buy from a store that opted
 in and pay with CoDi by approving the request in my bank app.
 - Given the store's agents.md says so, when the agent creates a checkout and completes it with my 10-digit phone,

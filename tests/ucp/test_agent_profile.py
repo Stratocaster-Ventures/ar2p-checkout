@@ -127,6 +127,39 @@ def test_the_whole_fetch_has_a_deadline(monkeypatch: pytest.MonkeyPatch) -> None
     assert time.monotonic() - started < 0.5
 
 
+class _Drip(httpx.SyncByteStream):
+    """A server that sends one byte every 20 ms: each read is fast, the whole body never arrives in time."""
+
+    def __iter__(self) -> Iterator[bytes]:
+        for _ in range(1000):
+            time.sleep(0.02)
+            yield b" "
+
+
+def test_a_slow_drip_body_is_cut_at_the_deadline_inside_the_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The deadline is enforced in fetch itself (not only by verify's wait), so a pool thread is freed too."""
+    monkeypatch.setattr(ap, "DEADLINE", 0.2)
+    resolve_to(monkeypatch, PUBLIC)
+    started = time.monotonic()
+    with respx.mock:
+        respx.get(f"https://{PUBLIC}/.well-known/ucp").mock(return_value=httpx.Response(200, stream=_Drip()))
+        assert code(ap.fetch, URL) == "profile_unreachable"
+    assert time.monotonic() - started < 1.0  # ~0.2 s, not the 20 s the drip would take
+
+
+def test_dns_time_counts_against_the_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ap, "DEADLINE", 0.05)
+
+    def slow_dns(host: str, port: int, **kw: Any) -> list[Any]:
+        time.sleep(0.1)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC, port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", slow_dns)
+    with respx.mock(assert_all_called=False) as router:
+        assert code(ap.fetch, URL) == "profile_unreachable"
+        assert not router.calls  # no connection started once the budget was gone
+
+
 def test_success_and_failure_are_cached_then_refetched() -> None:
     now = [0.0]
     calls: list[str] = []

@@ -103,7 +103,7 @@ def business_config(ctx: Ctx) -> dict[str, Any]:
         "currency": "MXN",
         "beneficiary_name": ctx.shop.display_name[:60],
         "request_expiration_seconds": ctx.shop.expiration_sec,
-        "max_amount": 100_000_000,
+        "max_amount": open_max_centavos() if ctx.tier == "open" else 100_000_000,
         "supports_qr": False,
     }
 

@@ -85,14 +85,22 @@ def check_url(url: str) -> tuple[str, str]:
 
 def fetch(url: str) -> dict[str, Any]:
     """GET the profile: the connection goes to the IP we checked (Host + SNI keep TLS on the name), so a DNS
-    answer that changes between check and connect can't reach an internal address. Raw bytes are capped."""
+    answer that changes between check and connect can't reach an internal address. Raw bytes are capped.
+
+    One budget of DEADLINE seconds covers DNS, connect and every read: httpx's timeout is per read, so a
+    server that drips a byte at a time would otherwise hold this (pool) thread far past `verify`'s wait.
+    shortcut: a getaddrinfo that hangs can't be interrupted from Python; the 4-thread pool bounds it."""
+    deadline = time.monotonic() + DEADLINE
     host, path = check_url(url)
     ip = _public_ip(host)
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise _unreachable()
     target = f"https://{f'[{ip}]' if ':' in ip else ip}{path}"
     body = b""
     try:
         with (
-            httpx.Client(timeout=DEADLINE, follow_redirects=False) as c,
+            httpx.Client(timeout=left, follow_redirects=False) as c,
             c.stream(
                 "GET",
                 target,
@@ -108,6 +116,8 @@ def fetch(url: str) -> dict[str, Any]:
                 body += chunk
                 if len(body) > MAX_BYTES:
                     raise _malformed()
+                if time.monotonic() > deadline:
+                    raise _unreachable()
     except httpx.HTTPError:
         raise _unreachable() from None
     try:

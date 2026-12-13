@@ -4,7 +4,8 @@ Attributes: `shop`, `draftOrderId`, `snapshot` (JSON: the line items and totals 
 calculated), `ready` (a shipping address is on the draft), `ships` (a line needs shipping; absent on older
 items, read as true), `createdAt`, `expiresAt` (ISO UTC), `ttl` (epoch seconds = expiresAt + 7 d),
 `updateLeaseUntil`, and once completing: `jti` (the authorization behind the current CoDi request),
-`completeLeaseUntil`, `orderId`, `orderName`, `orderUrl`, `phoneLast4` ("XX78").
+`completeLeaseUntil`, `orderId`, `orderName`, `orderUrl`, `phoneLast4` ("XX78"); `tier` (`platform`/`open`,
+the tier that created it; absent = platform, S21).
 No address, email or full phone is stored: Shopify holds those on the draft and order (data minimization).
 """
 

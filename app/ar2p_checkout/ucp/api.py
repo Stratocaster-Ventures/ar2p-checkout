@@ -132,8 +132,9 @@ def _ip_class(ip: str) -> str:
         return "unknown"
 
 
-def _limited(code: str, content: str) -> dict[str, Any]:
-    return _json(429, {"code": code, "content": content}, {"Retry-After": "600"})
+def _limited(content: str, retry_after: int) -> dict[str, Any]:
+    """429 with a `Retry-After` that matches the wait the message names."""
+    return _json(429, {"code": "rate_limited", "content": content}, {"Retry-After": str(retry_after)})
 
 
 def _tier0_gate(
@@ -158,30 +159,29 @@ def _tier0_gate(
         return _error(400, "invalid_profile_url", "El encabezado UCP-Agent no trae un perfil.")
     if lim is None:
         return _error(503, "upstream_unavailable", checkouts.TIER0_UNAVAILABLE)
+    if agent:  # verify first: an unverified claim never spends (or exhausts) a profile's budget
+        try:
+            verify_profile(agent)
+        except UcpError as e:
+            logger.warning("Tier-0 bad profile", extra={"event": "ucp.tier0.refused", "reason": e.code} | log)
+            return _error(e.status, e.code, e.content)
     try:
-        # GET is the handler's own polling loop (every 2-3 s), so it isn't counted against the profile.
-        if agent and key != GET and not lim.hit(limits.PROFILE_HOUR, agent, now):
+        # Keyed on (profile, source IP): naming someone else's profile URL can't lock that agent out. GET is
+        # the handler's own polling loop (every 2-3 s), so it isn't counted.
+        if agent and key != GET and not lim.hit(limits.PROFILE_HOUR, f"{agent}|{ip}", now):
             logger.warning(
                 "Tier-0 limit reached", extra={"event": "ucp.tier0.refused", "reason": "profile"} | log
             )
-            return _limited("rate_limited", "Este agente hizo demasiadas solicitudes; intenta en una hora.")
+            return _limited("Este agente hizo demasiadas solicitudes; intenta en una hora.", 3600)
         if key == CREATE and not lim.hit(limits.IP_CREATES, ip or "unknown", now):
             logger.warning("Tier-0 limit reached", extra={"event": "ucp.tier0.refused", "reason": "ip"} | log)
-            return _limited(
-                "rate_limited", "Demasiados checkouts desde esta conexión; intenta en unos minutos."
-            )
+            return _limited("Demasiados checkouts desde esta conexión; intenta en 10 minutos.", 600)
     except limits.LimitUnavailable as e:
         logger.error(
             "Tier-0 limit store failed",
             extra={"event": "ucp.tier0.limit_unavailable", "reason": str(e)} | log,
         )
         return _error(503, "upstream_unavailable", checkouts.TIER0_UNAVAILABLE)
-    if agent:
-        try:
-            verify_profile(agent)
-        except UcpError as e:
-            logger.warning("Tier-0 bad profile", extra={"event": "ucp.tier0.refused", "reason": e.code} | log)
-            return _error(e.status, e.code, e.content)
     return None
 
 
@@ -193,7 +193,10 @@ def agent_profile(headers: dict[str, str]) -> str | None:
 
 def profile(shop: Shop, base: str, environment: str) -> dict[str, Any]:
     """The business profile. Platform keys are not here: `keys[]` is for the profile owner's own keys."""
-    ctx_cfg = business_config(Ctx(deps=None, store=None, shop=shop, platform=None, environment=environment))  # type: ignore[arg-type]
+    # An open shop advertises the tier-0 cap: the lower of the two, since anyone may read the profile.
+    tier = "open" if shop.agent_open else "platform"
+    bare = Ctx(deps=None, store=None, shop=shop, platform=None, environment=environment, tier=tier)  # type: ignore[arg-type]
+    ctx_cfg = business_config(bare)
     return {
         "ucp": {
             "version": UCP_VERSION,

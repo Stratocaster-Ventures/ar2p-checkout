@@ -235,8 +235,8 @@ def test_alarms_notify_alerts_topic(dev: Template, prod: Template) -> None:
         template.resource_count_is("AWS::SNS::Subscription", 0)  # Jose subscribes after deploy
         alarms = template.find_resources("AWS::CloudWatch::Alarm").values()
         # DLQ, ChargeNeedsAttention, sweeps, GdprNeedsHuman, errors on 6 functions, 2 x (enqueue, signature),
-        # Tier0PushSpike (S21)
-        assert len(alarms) == 15
+        # and the three tier-0 alarms: push spike, refusals, limit store down (S21)
+        assert len(alarms) == 17
         for alarm in alarms:
             assert alarm["Properties"]["AlarmActions"] == [{"Ref": topic}]
     dev.has_resource_properties(
@@ -381,6 +381,23 @@ def test_ucp_routes_lambda_and_least_privilege(dev: Template, prod: Template) ->
         {"MetricName": "Tier0Pushes", "Namespace": "AR2PCheckout/dev", "Threshold": 20, "Period": 3600,
          "Dimensions": [{"Name": "service", "Value": "worker"}]},
     )  # fmt: skip
+    for metric, event, threshold in (
+        ("UcpApiTier0Refused", "ucp.tier0.refused", 50),
+        ("UcpApiTier0LimitUnavailable", "ucp.tier0.limit_unavailable", 0),  # >= 1 in 5 min
+    ):
+        dev.has_resource_properties(
+            "AWS::Logs::MetricFilter",
+            {
+                "FilterPattern": f'{{ $.event = "{event}" }}',
+                "MetricTransformations": [
+                    Match.object_like({"MetricName": metric, "MetricNamespace": "AR2PCheckout/dev"})
+                ],
+            },
+        )
+        dev.has_resource_properties(
+            "AWS::CloudWatch::Alarm",
+            {"MetricName": metric, "Threshold": threshold, "Period": 300, "AlarmActions": Match.any_value()},
+        )
     actions = {
         a
         for p in dev.find_resources("AWS::IAM::Policy").values()
@@ -596,7 +613,12 @@ def test_every_http_lambda_has_an_error_alarm(dev: Template) -> None:
         assert f"{fn}Errors" in names, fn
     filters = dev.find_resources("AWS::Logs::MetricFilter").values()
     patterns = {f["Properties"]["FilterPattern"] for f in filters}
-    assert patterns == {'{ $.event = "webhook.signature_invalid" }', '{ $.event = "webhook.enqueue_failed" }'}
+    assert patterns == {
+        '{ $.event = "webhook.signature_invalid" }',
+        '{ $.event = "webhook.enqueue_failed" }',
+        '{ $.event = "ucp.tier0.refused" }',  # S21
+        '{ $.event = "ucp.tier0.limit_unavailable" }',
+    }
     for fn in ("ShopifyWebhooks", "PeyWebhooks"):
         assert f"{fn}SignatureInvalid" in names and f"{fn}EnqueueFailed" in names
 

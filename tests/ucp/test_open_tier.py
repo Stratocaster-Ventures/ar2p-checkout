@@ -4,6 +4,7 @@ Fake Shopify and Pey only."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from typing import Any
 
@@ -14,7 +15,16 @@ from ar2p_checkout.ucp import agent_profile, api, limits
 from ar2p_checkout.ucp.common import UcpError
 from ar2p_checkout.ucp.limits import Limiter
 from tests.charges.conftest import FAKE_CREDS
-from tests.ucp.conftest import HANDLER_ID, PHONE, SHOP, World, assert_checkout, checkout_body, shop_item
+from tests.ucp.conftest import (
+    HANDLER_ID,
+    PHONE,
+    SHOP,
+    SHOP_KEY,
+    World,
+    assert_checkout,
+    checkout_body,
+    shop_item,
+)
 from tests.ucp.test_api import call
 from tests.ucp.test_checkouts import expire, settle_by_webhook
 
@@ -186,7 +196,9 @@ def test_three_pushes_per_checkout_in_total(world: World) -> None:
         assert anon(world, api.COMPLETE, phone_only(), co["id"])[1]["status"] == "complete_in_progress"
         expire(world, co)
     out = anon(world, api.COMPLETE, phone_only(), co["id"])[1]
-    assert_limited(world, out, "checkout", pushes=3)
+    refusal = out["messages"][0]
+    assert (refusal["code"], refusal["severity"]) == ("rate_limited", "unrecoverable")  # no window resets it
+    assert "crea un nuevo checkout" in refusal["content"] and len(world.pey.pushes) == 3
 
 
 def test_three_pushes_per_phone_in_ten_minutes_across_checkouts(world: World) -> None:
@@ -224,20 +236,57 @@ def test_twenty_creates_per_source_ip_in_ten_minutes_and_forwarded_for_is_ignore
         new_checkout(world)
     spoof = {"X-Forwarded-For": "198.51.100.1"}
     status, body = call(world, api.CREATE, checkout_body((world.plate, 1)), headers=spoof)
-    assert (status, body["code"]) == (429, "rate_limited") and "conexión" in body["content"]
+    assert (status, body["code"]) == (429, "rate_limited") and "10 minutos" in body["content"]
+    assert raw(world, api.CREATE, checkout_body((world.plate, 1)), None)["headers"]["Retry-After"] == "600"
     assert world.shopify.calls["DraftCreate"] == 20
     assert new_checkout(world, ip="198.51.100.1")["status"] == "ready_for_complete"  # a different caller
     assert anon(world, api.SEARCH, {"query": "taza"})[0] == 200  # only creates are counted per IP
 
 
-def test_sixty_requests_per_claimed_profile_per_hour_get_polling_excluded(world: World) -> None:
+def raw(
+    w: World, route: str, body: Any, headers: dict[str, str] | None, ip: str = "203.0.113.7"
+) -> dict[str, Any]:
+    """The full Lambda response (status, headers, body), for Retry-After."""
+    event = {
+        "routeKey": route,
+        "pathParameters": {"shopKey": SHOP_KEY},
+        "headers": headers or {},
+        "requestContext": {"domainName": "api.test", "http": {"sourceIp": ip}},
+        "body": json.dumps(body),
+    }
+    return api.route(event, w.ctx.deps, w.ctx.store, w.ctx.platform, "sandbox", lim=w.limiter,
+                     verify_profile=verified())  # fmt: skip
+
+
+def test_sixty_requests_per_claimed_profile_and_ip_per_hour_get_polling_excluded(world: World) -> None:
     open_shop(world)
     co = new_checkout(world)
-    fill(world, limits.PROFILE_HOUR, PROFILE_URL)
-    status, body = call(world, api.SEARCH, {"query": "taza"}, headers=STRANGER, verify_profile=verified())
-    assert (status, body["code"]) == (429, "rate_limited")
+    fill(world, limits.PROFILE_HOUR, f"{PROFILE_URL}|203.0.113.7")
+    out = raw(world, api.SEARCH, {"query": "taza"}, STRANGER)
+    body = json.loads(out["body"])
+    assert (out["statusCode"], body["code"]) == (429, "rate_limited") and "una hora" in body["content"]
+    assert out["headers"]["Retry-After"] == "3600"  # matches "intenta en una hora"
     assert call(world, api.GET, headers=STRANGER, cid=co["id"], verify_profile=verified())[0] == 200
     assert anon(world, api.SEARCH, {"query": "taza"})[0] == 200  # the limit is the profile's, not everyone's
+
+
+def test_naming_someone_elses_profile_cannot_lock_it_out(world: World) -> None:
+    """The limit is per (profile, source IP): a griefer spending a profile's budget only spends their own."""
+    open_shop(world)
+    fill(world, limits.PROFILE_HOUR, f"{PROFILE_URL}|198.51.100.66")  # the griefer's IP
+    status, _ = call(world, api.SEARCH, {"query": "taza"}, headers=STRANGER, verify_profile=verified())
+    assert status == 200  # the real agent, from its own IP
+
+
+def test_an_unverified_profile_spends_no_budget(world: World) -> None:
+    open_shop(world)
+
+    def bad(url: str) -> None:
+        raise UcpError(424, "profile_unreachable", "x")
+
+    for _ in range(3):
+        assert call(world, api.SEARCH, {"query": "taza"}, headers=STRANGER, verify_profile=bad)[0] == 424
+    assert counter(world, limits.PROFILE_HOUR, f"{PROFILE_URL}|203.0.113.7") == 0
 
 
 def test_phones_are_never_stored_raw_in_counter_keys(world: World) -> None:
@@ -324,6 +373,41 @@ def test_a_verified_profile_still_gets_only_tier_0(world: World) -> None:
         1
     ]
     assert "reglas de gasto" in out["messages"][0]["content"] and not world.pey.pushes
+
+
+# ---- a checkout belongs to the tier that created it ---------------------------------------------------
+
+
+def test_a_checkout_created_under_the_platform_header_cannot_be_completed_as_tier_0(world: World) -> None:
+    """The platform header is only a claim until complete's JWS: naming it skips the tier-0 IP limit at
+    create,
+    so its checkouts must not be usable by tier 0."""
+    open_shop(world)
+    _, co = call(world, api.CREATE, checkout_body((world.plate, 1)))  # the platform's profile URL, no JWS yet
+    for route, body in ((api.COMPLETE, phone_only()), (api.UPDATE, checkout_body((world.plate, 2)))):
+        status, out = anon(world, route, body, co["id"])
+        assert (status, out["code"]) == (404, "not_found")
+    assert not world.pey.pushes and world.shopify.calls["DraftComplete"] == 0
+
+
+def test_a_tier_0_checkout_cannot_be_completed_by_the_platform(world: World) -> None:
+    open_shop(world)
+    co = new_checkout(world)
+    total = co["totals"][-1]["amount"]
+    status, out = call(world, api.COMPLETE, world.signer.complete_body(co["id"], total), cid=co["id"])
+    assert (status, out["code"]) == (404, "not_found") and not world.pey.pushes
+
+
+def test_an_open_shop_advertises_the_tier_0_cap(world: World) -> None:
+    platform_max = call(world, api.PROFILE, headers=None)[1]["ucp"]["payment_handlers"]["dev.ar2p.codi_push"][
+        0
+    ]
+    open_shop(world)
+    prof = call(world, api.PROFILE, headers=None)[1]
+    handler = prof["ucp"]["payment_handlers"]["dev.ar2p.codi_push"][0]
+    assert platform_max["config"]["max_amount"] == 100_000_000 and handler["config"]["max_amount"] == 200_000
+    co = new_checkout(world)
+    assert co["ucp"]["payment_handlers"]["dev.ar2p.codi_push"][0]["config"]["max_amount"] == 200_000
 
 
 # ---- the platform tier is unchanged --------------------------------------------------------------------

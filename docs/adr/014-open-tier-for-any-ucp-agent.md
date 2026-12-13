@@ -1,7 +1,7 @@
 # 014: An open tier lets any UCP agent complete with a phone, behind a shop opt-in
 
 Status: proposed (Dec 12, 2026; built in PR #42 (S21)). Spike: [S21](../spikes/S21-open-codi-handler.md). Feature:
-[ucp-business-endpoint](../features/ucp-business-endpoint.md) AC3, AC13–AC21; [merchant-onboarding §5](../features/merchant-onboarding.md).
+[ucp-business-endpoint](../features/ucp-business-endpoint.md) AC3, AC13–AC22; [merchant-onboarding §5](../features/merchant-onboarding.md).
 
 ## Context
 
@@ -37,8 +37,11 @@ The risk is unsolicited push requests to phones that aren't the shopper's (spam)
   - a tier-open amount cap: $2,000 MXN by default, one stack value (`-c tier0MaxCentavos=…` →
     `TIER0_MAX_CENTAVOS`). We dropped the per-shop cap the spike proposed: nothing needs it before a merchant asks.
   - rate limits per phone (3 per 10 min, 10 per day, across shops), per shop (30 per hour), per checkout (3 pushes
-    in total), per IP on create (20 per 10 min, API Gateway's `sourceIp`) and per claimed profile (60 per hour,
-    `GET` polling not counted, because the handler asks agents to poll every 2–3 s)
+    in total), per IP on create (20 per 10 min, API Gateway's `sourceIp`) and per (verified profile, IP) (60 per hour,
+    `GET` polling not counted, because the handler asks agents to poll every 2–3 s; the IP in the key means
+    naming someone else's profile can't lock it out)
+  - a checkout keeps the tier that created it: the platform's profile URL is only a claim until the JWS at
+    complete, so a checkout created under it can't be completed as tier 0 (and vice versa)
   - counters: fixed windows in a `RateLimits` table, one conditional `ADD` each, keyed by an HMAC of the subject
     (key derived from the app's client secret), so no phone or IP is stored. Attempts count, refused ones too. A
     counter store error refuses (fail closed).
@@ -69,6 +72,6 @@ The risk is unsolicited push requests to phones that aren't the shopper's (spam)
   only the phone owner can pay.
 - New infra: a `RateLimits` DynamoDB table (TTL `expiresAt`, UCP Lambda `UpdateItem` only), the `Tier0Pushes`
   metric and the `Tier0PushSpike` alarm. New UI: the app-home switch (step 5) and an agents.md variant.
-- The feature doc's AC3 is per tier now, and AC13–AC21 cover the open tier.
+- The feature doc's AC3 is per tier now, and AC13–AC22 cover the open tier.
 - Rollback is per shop: turn the switch off (or `agentOpenEnabled = false`); with the flag off the code is inert.
 - The live guards are untouched: outside prod, every open-tier push is still 0.01 MXN to `CODI_TEST_PHONE`.

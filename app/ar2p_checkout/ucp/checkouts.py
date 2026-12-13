@@ -139,6 +139,7 @@ TIER0_WAIT = (
     "pocos segundos hasta que diga completed; no lo vuelvas a completar mientras tanto."
 )
 TIER0_LIMITED = "Demasiadas solicitudes de cobro CoDi para este {what}; intenta más tarde."
+TIER0_CHECKOUT_DONE = "Este checkout ya envió 3 solicitudes de cobro CoDi; crea un nuevo checkout."
 TIER0_UNAVAILABLE = "No pudimos enviar la solicitud ahora; intenta de nuevo en un minuto."
 
 
@@ -228,6 +229,10 @@ def _load(ctx: Ctx, checkout_id: str) -> dict[str, Any]:
     )
     if item is None or item.get("shop") != ctx.shop.shop:  # another shop's checkout looks like a missing one
         raise UcpError(404, "not_found", "No encontramos ese checkout.")
+    # A checkout belongs to the tier that created it (rows from before S21: platform). Without this, a client
+    # naming the platform's profile URL could create outside the tier-0 IP limit and complete as tier 0.
+    if item.get("tier", "platform") != ctx.tier:
+        raise UcpError(404, "not_found", "No encontramos ese checkout.")
     return item
 
 
@@ -300,6 +305,7 @@ def create(ctx: Ctx, body: dict[str, Any]) -> dict[str, Any]:
         "snapshot": snapshot(draft, links, ships),
         "ready": address is not None,
         "ships": ships,
+        "tier": ctx.tier,
         "createdAt": now.isoformat(),
     }
     ctx.store.create(item, now + SESSION_TTL)
@@ -420,6 +426,8 @@ def _tier0_limits(ctx: Ctx, checkout_id: str, phone: str) -> None:
             logger.warning("Tier-0 limit reached", extra={"event": "ucp.tier0.refused", "reason": lim.name,
                            "shop": ctx.shop.shop, "checkoutId": checkout_id,
                            "phone": mask_phone(phone)})  # fmt: skip
+            if lim is limits.CHECKOUT_TOTAL:  # no window resets it: this checkout is done
+                raise BusinessError("rate_limited", TIER0_CHECKOUT_DONE, "unrecoverable", "$.payment")
             raise BusinessError("rate_limited", TIER0_LIMITED.format(what=what), path="$.payment")
 
 
