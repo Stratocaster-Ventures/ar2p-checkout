@@ -21,6 +21,22 @@ merchant's own account. The app never holds or routes anyone's money.
 **AI agents can buy from you too.** The app makes the store payable by AI shopping agents through the open AR2P
 protocol: the agent builds the order, and the shopper approves the same CoDi request in their bank app.
 
+## For judges: try it in 3 minutes
+
+The CoDi checkout works on its own: no AI agent, MCP server or extra setup is needed to sell with it. Agents are an
+extra on top of the same checkout.
+
+1. Open the demo store **ar2p-demo-mx.myshopify.com** (storefront password in the submission).
+2. Add **Prueba CoDi · un centavo** ($0.01 MXN, no shipping) and go to checkout.
+3. Pick **Pagar con CoDi (pey)**, enter a phone and place the order. The order is created **pending**, as in
+   production.
+4. On this demo stack, pey is live (real money) and the app sends CoDi requests **only to the team's test phone**, so
+   your order stays pending and nothing is charged. The approved run (order #1013, paid in the bank app and marked
+   paid by a signed pey webhook) is in the demo video and in the `ar2p` repo's `docs/live-runs.md`.
+
+What a merchant sees instead: the five-step admin page below, the $0.01 self-test, and orders that mark themselves
+**Paid**.
+
 ## Cómo se ve
 
 The merchant's admin page, before connecting and after the $0.01 self-test passed (all four states:
@@ -72,7 +88,7 @@ Open the link, pick your store and approve the install.
 | **4 · Hazte visible para agentes** | Copy the `agents.md.liquid` template into your theme (Tienda online → Temas → Editar código → Templates), then press **Verificar**. It tells AI agents that your store takes CoDi. |
 | **5 · Cobros CoDi de cualquier agente** | Optional, off by default. Turn it on to let any UCP-compatible AI agent send CoDi requests for your store; the buyer still approves each payment in their bank app, with a per-order cap and per-phone limits. The agents.md template changes, so copy it again in step 4. |
 
-Optional: add the Thank-you block **CoDi: estado del pago** in the checkout editor, so the buyer sees the payment
+Optional: add the Thank-you block **Estado del pago (AR2P)** in the checkout editor, so the buyer sees the payment
 turn **Pagado** live ([thank-you-extension.md](docs/features/thank-you-extension.md)).
 
 ### What happens at checkout

@@ -72,7 +72,7 @@ class Ctx:
     store: CheckoutStore
     shop: Shop
     platform: Platform | None  # None: misconfigured, so `complete` refuses (fail closed)
-    environment: str  # handler config `environment`: "production" in prod, else "sandbox"
+    environment: str  # handler config `environment`: "production" when live Pey, else "sandbox"
     new_id: Callable[[], str] = field(default=lambda: "chk_" + uuid.uuid4().hex)
     time_left: Callable[[], float] = field(default=lambda: float("inf"))  # seconds left in this invocation
     tier: str = "platform"  # "platform": mandate JWS at complete; "open": any agent, bank approval only (S21)
