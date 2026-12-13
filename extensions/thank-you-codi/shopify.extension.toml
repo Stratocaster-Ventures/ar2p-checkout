@@ -4,6 +4,7 @@ api_version = "2026-10"
 [[extensions]]
 name = "CoDi: estado del pago"
 handle = "thank-you-codi"
+uid = "c22cf2ac-ebf7-9aad-27dd-9a9375ab8c6b10a95772"
 type = "ui_extension"
 
 [[extensions.targeting]]
