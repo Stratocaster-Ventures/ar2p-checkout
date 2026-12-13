@@ -71,6 +71,16 @@ def test_requested_then_paid_and_never_more_than_state_amount_expiry(world: Char
     assert paid == {"status": "paid", "amountCentavos": 100}
 
 
+def test_thank_you_order_identity_gid_reads_the_same_charge(world: ChargeRepository) -> None:
+    # Live Thank-you pages send gid://shopify/OrderIdentity/<n> (seen on #1019); <n> is the Admin order id.
+    c = make_charge(world, "1042")
+    now = datetime.now(UTC)
+    world.apply(c.charge_id, Event.PUSH_ACCEPTED, now, pey_transaction_id="tx", codi_id="k", expires_at=now)
+    world.record_payment(c.charge_id, 100, now)
+    body = json.loads(call("gid://shopify/OrderIdentity/1042", token())["body"])
+    assert body == {"status": "paid", "amountCentavos": 100}
+
+
 def test_another_shops_order_is_invisible(world: ChargeRepository) -> None:
     make_charge(world, "7", shop="other.myshopify.com")
     assert json.loads(call("gid://shopify/Order/7", token())["body"]) == {"status": "none"}
