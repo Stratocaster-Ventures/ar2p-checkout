@@ -32,6 +32,7 @@ from ar2p_checkout.ucp.common import (
     AR2P_VERSION,
     HANDLER,
     MANDATE_EXT,
+    OPEN_MAX_CENTAVOS,
     PUSH_BUDGET,
     SESSION_TTL,
     UCP_VERSION,
@@ -356,6 +357,13 @@ def complete(ctx: Ctx, checkout_id: str, body: dict[str, Any]) -> dict[str, Any]
 
 
 def _authorize(ctx: Ctx, item: dict[str, Any], body: dict[str, Any], phone: str, total: int) -> Authorization:
+    if ctx.tier == "open":
+        # No mandate: the payer's bank approval is the consent (handler spec, "Bind"). A fresh request id per
+        # complete; the Charge FSM still allows one open push per checkout.
+        if total > OPEN_MAX_CENTAVOS:
+            raise BusinessError("payment_failed", "Este total necesita un agente con reglas de gasto (AR2P).",
+                                "unrecoverable")  # fmt: skip
+        return Authorization(mandate_id="", jti="t0_" + uuid.uuid4().hex, amount=total)
     if ctx.platform is None:
         raise BusinessError("payment_failed", "Esta tienda no puede cobrar con CoDi ahora.", "unrecoverable")
     ext = body.get(MANDATE_EXT)

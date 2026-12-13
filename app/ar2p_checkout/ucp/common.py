@@ -31,6 +31,9 @@ MAX_FIELD = 120
 SESSION_TTL = timedelta(hours=6)  # UCP's default checkout TTL
 # No reserveInventoryUntil on drafts: UCP-Agent is a claim, so anyone could hold stock; inventory is committed
 # only by draftOrderComplete after a verified authorization (review of this PR; Q-UCP-AGENT-AUTH).
+# Tier 0 (S21): an agent that isn't the AR2P platform completes with the phone alone; bank approval is the
+# only consent, so the amount is capped well below the mandate tier. shortcut: one constant, per-shop later.
+OPEN_MAX_CENTAVOS = 200_000  # $2,000.00 MXN
 PUSH_BUDGET = 25.0  # seconds left in the invocation needed to start a push: Pey create deadline 20 s + margin
 _VARIANT = re.compile(r"gid://shopify/ProductVariant/[0-9]{1,20}")
 _REGION_CODE = re.compile(r"[A-Z]{2,4}")
@@ -70,6 +73,7 @@ class Ctx:
     environment: str  # handler config `environment`: "production" in prod, else "sandbox"
     new_id: Callable[[], str] = field(default=lambda: "chk_" + uuid.uuid4().hex)
     time_left: Callable[[], float] = field(default=lambda: float("inf"))  # seconds left in this invocation
+    tier: str = "platform"  # "platform": mandate JWS at complete; "open": any agent, bank approval only (S21)
 
     @property
     def handler_id(self) -> str:

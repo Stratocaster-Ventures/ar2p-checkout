@@ -207,8 +207,14 @@ def route(
             return _json(200, profile(shop, base, environment), {"Cache-Control": "public, max-age=300"})
         if key not in ROUTES:
             return _error(404, "not_found", "Ruta no encontrada.")
-        if plat is None or agent_profile(headers) != plat.profile:
+        agent = agent_profile(headers)
+        is_platform = plat is not None and agent == plat.profile
+        tier = "platform" if is_platform else "open" if shop.agent_open else None
+        if tier is None:
             return _error(403, "agent_not_allowed", "Este agente no está autorizado en esta tienda.")
+        if tier == "open":  # abuse trail: who claimed to be the agent (a claim, unverified), never the phone
+            logger.info("Open-tier request", extra={"event": "ucp.open_tier", "route": key, "shop": shop.shop,
+                        "agentProfile": (agent or "anonymous")[:200]})  # fmt: skip
         ctx = Ctx(
             deps=deps,
             store=checkout_store,
@@ -216,6 +222,7 @@ def route(
             platform=plat,
             environment=environment,
             time_left=time_left,
+            tier=tier,
         )
         body = _body(event) if key in (SEARCH, CREATE, UPDATE, COMPLETE) else {}
         if key == SEARCH:
