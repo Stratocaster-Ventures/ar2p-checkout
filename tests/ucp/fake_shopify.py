@@ -37,6 +37,7 @@ class Variant:
     status: str = "ACTIVE"
     online: bool = True
     available: bool = True
+    requires_shipping: bool = True
 
 
 @dataclass
@@ -138,6 +139,7 @@ class FakeShopify:
                         "status": var.status,
                         "publishedAt": "2026-12-01T00:00:00Z" if var.online else None,
                     },
+                    "inventoryItem": {"requiresShipping": var.requires_shipping},
                 }
             )
         return {"nodes": out}
@@ -158,7 +160,8 @@ class FakeShopify:
                     "discountedTotalSet": _money(line_total),
                 }
             )
-        shipping = Decimal(d["shippingLine"]["priceWithCurrency"]["amount"])
+        line = d.get("shippingLine")
+        shipping = Decimal(line["priceWithCurrency"]["amount"]) if line else Decimal("0.00")
         return {
             "id": d["id"],
             "status": "COMPLETED" if d.get("order") else "OPEN",

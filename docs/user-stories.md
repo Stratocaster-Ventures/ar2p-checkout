@@ -113,6 +113,9 @@ As a shopper talking to an AI agent, I can buy from a store and approve the CoDi
 - Given an authorization that doesn't match the store, checkout, amount or my phone, then no order is created and
   nothing is sent.
 - Given the request expires, then a new authorization sends exactly one new request for the same order.
+- Given nothing in my cart ships (the merchant turned off *requires shipping*), then the agent doesn't ask for my
+  address and I pay no shipping; given something ships and I gave no address, then the agent is told
+  "Falta la dirección de envío." and asks me for it before paying.
 
 ## Operator
 

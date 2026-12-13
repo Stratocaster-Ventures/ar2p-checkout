@@ -12,7 +12,7 @@ and completes it with `dev.ar2p.codi_push`. `complete` reuses the checkout path'
 ```
 agent ──UCP-Agent──▶ /s/{shopKey}/ucp/v1
   catalog/search ─────────▶ Admin products (active, Online Store, available, MXN)
-  POST checkout-sessions ─▶ draftOrderCreate(lineItems{variantId,quantity}, flat shipping, RECEIPT terms) → Checkouts row
+  POST checkout-sessions ─▶ draftOrderCreate(lineItems{variantId,quantity}, flat shipping if a line ships, RECEIPT terms) → Checkouts row
   GET / PUT ──────────────▶ stored snapshot / draftOrderUpdate (lease vs complete)
   …/complete ─────────────▶ verify JWS → draftOrder (Shopify's total) → draftOrderComplete → order PENDING
                             → Charge(order) → push_charge → POST /codi/pn → complete_in_progress + await_bank_approval
@@ -31,12 +31,13 @@ token (uninstalled mid-request, dead refresh token) answers 404; a failed refres
 | AC2 | Given a shop that is uninstalled, unknown, or has agent sales off | Every route answers 404. |
 | AC3 | Given an agent whose `UCP-Agent` `profile` isn't the configured platform, or no platform config at all | Every route except the profile answers 403, with no Shopify call (fail closed). |
 | AC4 | When `catalog/search {query}` | It returns only ACTIVE products on the Online Store, with variants available for sale, in MXN minor units, ≤ 10. Agent text can't add Shopify search filters. No variant title or description is Shopify's placeholder `Default Title`. |
-| AC5 (ar2p US-02) | When `POST checkout-sessions` with variant ids and quantities | Line items, totals (subtotal, "Envío" flat shipping, total) and links come from Shopify's draft. Any price, title or total the agent sends is ignored. Quantity must be 1–10 and there are at most 10 lines. No stock is reserved. The response is valid against UCP `checkout.json` and our `response_config.json`. |
+| AC5 (ar2p US-02) | When `POST checkout-sessions` with variant ids and quantities | Line items, totals (subtotal, "Envío" flat shipping when a line ships, total) and links come from Shopify's draft. Any price, title or total the agent sends is ignored. Quantity must be 1–10 and there are at most 10 lines. No stock is reserved. The response is valid against UCP `checkout.json` and our `response_config.json`. |
 | AC6 (ar2p US-13) | When `complete` carries a purchase authorization that fails any check | It returns `ucp.status: error` and `payment_failed` with the reason code. No order is created and no push is sent. The checks: signature, alg, kid, iss, `aud` ≠ this shop's handler, checkout binding, amount ≠ **Shopify's** draft total, currency, expired, lifetime > 600 s, phone binding ≠ the instrument phone, amount > `per_purchase`, a jti reused for a new request. |
 | AC7 | When `complete` is valid | The draft becomes one payment-pending order, and one push goes to the instrument phone with the shop's own key. The response is `complete_in_progress` with `dev.ar2p.codi_approval.await_bank_approval` (valid against `await_bank_approval.json`) and no `order`. |
 | AC8 (US-15) | When `complete` is repeated, in any interleaving with `get` | The response carries the same Action, and there is exactly one push, one `draftOrderComplete` and one order (property test). |
 | AC9 (US-11) | When Pey's `codi.pn.payment_received` arrives (existing worker) | The order is marked paid once, and `GET` shows `completed` with `order {id, label, permalink_url}`. |
 | AC10 (US-13) | Given an expired request | `GET` shows `incomplete` with the recoverable `codi_request_expired`. `complete` with a **new** authorization sends one new push for the same order. The old authorization is refused with `AUTH_REPLAYED`. |
+| AC12 (ar2p US-01) | Given the variants' `inventoryItem.requiresShipping` (read with the sellability check, one query) | **No line ships** (e.g. "Prueba CoDi · un centavo" with *requires shipping* off): no address is needed; the draft has no shipping address unless the agent sent one, no shipping fee, and no `fulfillment` total; the checkout is `ready_for_complete`. **Any line ships** (physical or mixed cart) and no address yet: `incomplete` with the recoverable `missing` "Falta la dirección de envío." at `$.fulfillment`, the flat fee in the totals, and `complete` does nothing. An address sent for a cart that doesn't ship is accepted as before. |
 | AC11 | Given each push outcome | `INVALID_STATE` → `incomplete` + `payment_failed` (unrecoverable). A clean 429/503 → `incomplete` (recoverable), and `complete` again re-pushes. A timeout or 5xx → `complete_in_progress` with no Action and **never** a second push (charge NEEDS_ATTENTION, ADR 005). Less than 25 s left in the invocation → no push yet, `incomplete` (recoverable). |
 
 ## Edge cases
@@ -45,7 +46,11 @@ token (uninstalled mid-request, dead refresh token) answers 404; a failed refres
 - Order outstanding ≠ the authorized amount → no push.
 - `update` and `complete` are mutually exclusive.
 - Shopify `userErrors` → a business error, not a 503.
-- Another shop's checkout id → 404. `PUT` after `complete` → 409. No address → `incomplete`.
+- Another shop's checkout id → 404. `PUT` after `complete` → 409. No address and a line that ships → `incomplete`.
+- `PUT` that turns a non-shipping cart into one that ships (or back) recomputes: the fee and the `missing` message
+  appear (or go). Going back sends a $0 shipping line, since an update without `shippingLine` would keep the old fee
+  (Q-UCP-NO-SHIPPING). A checkout stored before `ships` existed is read as shipping (it needs an address, as before).
+- Unknown `requiresShipping` (field absent) → treated as shipping: the safe side asks for an address.
 - `orders/create` for the agent order is ignored by the checkout path.
 - Prod, shop without a passed $0.01 self-test (US-05), total > 0.01 MXN → `complete` answers `store_not_configured`
   (unrecoverable, "Esta tienda aún no termina su configuración de CoDi.") before the draft is completed: no order,
@@ -69,7 +74,7 @@ token (uninstalled mid-request, dead refresh token) answers 404; a failed refres
 - **Routes:** `POST /catalog/search`, `POST /checkout-sessions`, `GET|PUT /checkout-sessions/{id}`, `POST /checkout-sessions/{id}/complete`.
 - **Header:** every call except the profile sends `UCP-Agent: profile="<UCP_PLATFORM_PROFILE>"`. The match is exact.
 - **Handler id (`aud`):** `codi_push_` + the shop subdomain, lowercased, with non-`[a-z0-9]` → `_`. Example: `ar2p-demo-mx.myshopify.com` → `codi_push_ar2p_demo_mx`. Read it from the profile's or checkout's `payment_handlers["dev.ar2p.codi_push"][0].id`.
-- **Create/update body:** `line_items[].item.id` = variant gid, plus `quantity`. `fulfillment.methods[{type: "shipping", destinations: [postal address, address_country "MX"]}]`. `address_region`: a code goes to `provinceCode`, a name to `province`.
+- **Create/update body:** `line_items[].item.id` = variant gid, plus `quantity`. `fulfillment.methods[{type: "shipping", destinations: [postal address, address_country "MX"]}]`, optional: needed only when a line ships (Shopify `requiresShipping`); without it such a cart answers `incomplete` + `missing` (recoverable), so the agent asks and `PUT`s the address. A cart where nothing ships has no `fulfillment` total. `address_region`: a code goes to `provinceCode`, a name to `province`.
 - **Complete body:**
   - `payment.instruments` = exactly one: `{handler_id, type: "codi_phone", credential: {type: "codi_phone", phone_number: "<10 digits>"}}`
   - `"dev.ar2p.spending_mandate": {"authorization": "<compact JWS>"}`

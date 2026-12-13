@@ -158,11 +158,14 @@ Order metafields: `ar2p_checkout.charge_id`, `ar2p_checkout.numref`. Tag on paym
 ## 5. Draft orders (agent path)
 
 ```
-create_checkout  → draftOrderCreate(input:{lineItems:[{variantId, quantity}], shippingAddress, email,
-                    shippingLine:{title:"Envío", price:<shop.agentShippingFlat>}, tags:["ar2p-agent"],
+create_checkout  → nodes(ids){... on ProductVariant{availableForSale product{status publishedAt}
+                                                    inventoryItem{requiresShipping}}}
+                 → draftOrderCreate(input:{lineItems:[{variantId, quantity}], shippingAddress?, email,
+                    shippingLine:{title:"Envío", price:<shop.agentShippingFlat>} only if a line ships,
+                    tags:["ar2p-agent"],
                     paymentTerms:{RECEIPT template}, presentmentCurrencyCode: MXN})
                     → read totals (subtotal, shipping, taxes, total) → UCP totals (minor units)
-update_checkout  → draftOrderUpdate(...)
+update_checkout  → draftOrderUpdate(...)  (nothing ships: shippingLine at $0.00, Q-UCP-NO-SHIPPING)
 complete         → mandate auth verify → Pey client guard check (refused: no order) → draftOrderComplete(id)
                    → order payment-pending
                    → Charge(order) → POST /codi/pn → complete_in_progress + Action
@@ -177,7 +180,10 @@ on PAID          → existing settle: orderMarkAsPaid → checkout completed {or
   **Danger:** a draft completed with neither terms nor a payment amount is marked paid immediately, so the app
   refuses to complete any draft whose terms aren't `RECEIPT`. No `paymentGatewayId` is needed. The live check is
   in [S04](../spikes/S04-draft-orders.md).
-- **Shipping:** P0 is a flat "agent shipping" price in Ajustes. P1: `draftOrderCalculate` → `availableShippingRates`.
+- **Shipping:** P0 is a flat "agent shipping" price in Ajustes, charged only when a line's
+  `InventoryItem.requiresShipping` is true (readable with `read_products` or `read_inventory`; we have
+  `read_products`). A variant becomes non-shipping in the admin (product → *This is a physical product* off) or with
+  `inventoryItemUpdate(id, input:{requiresShipping:false})` (`write_inventory`, which the app doesn't request). P1: `draftOrderCalculate` → `availableShippingRates`.
 - **App Store policy:** creating orders off-checkout with draft orders conflicts with App Store requirement 1.1.2
   (no bypassing checkout). It's acceptable for **custom distribution** pilots. The compliant alternative is the
   handoff path (S17): a cart permalink, then the normal checkout, then the CoDi manual method.

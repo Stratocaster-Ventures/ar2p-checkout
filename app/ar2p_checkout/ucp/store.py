@@ -1,9 +1,10 @@
 """The `Checkouts` table (PR #4): one item per UCP checkout session, keyed `checkoutId`.
 
 Attributes: `shop`, `draftOrderId`, `snapshot` (JSON: the line items and totals Shopify last
-calculated), `ready` (a shipping address is on the draft), `createdAt`, `expiresAt` (ISO UTC), `ttl`
-(epoch seconds = expiresAt + 7 d), `updateLeaseUntil`, and once completing: `jti` (the authorization behind
-the current CoDi request), `completeLeaseUntil`, `orderId`, `orderName`, `orderUrl`, `phoneLast4` ("XX78").
+calculated), `ready` (a shipping address is on the draft), `ships` (a line needs shipping; absent on older
+items, read as true), `createdAt`, `expiresAt` (ISO UTC), `ttl` (epoch seconds = expiresAt + 7 d),
+`updateLeaseUntil`, and once completing: `jti` (the authorization behind the current CoDi request),
+`completeLeaseUntil`, `orderId`, `orderName`, `orderUrl`, `phoneLast4` ("XX78").
 No address, email or full phone is stored: Shopify holds those on the draft and order (data minimization).
 """
 
@@ -65,16 +66,16 @@ class CheckoutStore:
             raise
         return True
 
-    def save_snapshot(self, checkout_id: str, snapshot: str, ready: bool) -> bool:
+    def save_snapshot(self, checkout_id: str, snapshot: str, ready: bool, ships: bool) -> bool:
         """Store Shopify's new totals. False if the checkout started completing meanwhile (no write)."""
         try:
             self._table.update_item(
                 Key={"checkoutId": checkout_id},
                 # SNAPSHOT is a DynamoDB reserved word
-                UpdateExpression="SET #snap = :s, #ready = :r REMOVE updateLeaseUntil",
+                UpdateExpression="SET #snap = :s, #ready = :r, ships = :sh REMOVE updateLeaseUntil",
                 ExpressionAttributeNames={"#snap": "snapshot", "#ready": "ready"},
                 ConditionExpression="attribute_exists(checkoutId) AND attribute_not_exists(jti)",
-                ExpressionAttributeValues={":s": snapshot, ":r": ready},
+                ExpressionAttributeValues={":s": snapshot, ":r": ready, ":sh": ships},
             )
         except ClientError as e:
             if _conditional_failed(e):
