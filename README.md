@@ -38,14 +38,67 @@ screenshot here: its exact copy per state is in
 
 ## For merchants
 
-Install from the custom install link you receive. Create the "Pagar con CoDi (pey)" manual payment method in
-Shopify (Settings → Payments). Then, in the app's **Configuración inicial**:
+### What you need
 
-- **1 · Conecta tu llave:** paste your Pey API key.
-- **2 · Webhook:** connect the Pey webhook (copy the URL into the Pey portal, paste back the signing secret).
-- **3 · Prueba de $0.01:** run the $0.01 self-test to your own phone. In production, real amounts unlock only after it passes.
+- A **Shopify store** selling in MXN.
+- A **pey account** with CoDi enabled and an API key linked to **your own** receiving account. Request access from
+  pey. Payments land there; the app never holds your money.
+- A **phone with a CoDi-enabled bank app**, for the $0.01 self-test.
 
-Details: [docs/features/merchant-onboarding.md](docs/features/merchant-onboarding.md).
+### Get the install link
+
+The app isn't on the Shopify App Store yet. During the pilot it uses Shopify's **custom distribution**: the
+maintainer creates an app instance for your store and generates an install link for your store's domain
+([reference/shopify.md §9](docs/reference/shopify.md#9-distribution-pilots-ip-allowlist)). Custom distribution
+allows one store per app, so each pilot gets its own link. An App Store listing would be a separate public app: it
+needs Shopify's App Store review and protected customer data approval (the app reads the buyer's phone; Q-PCD in
+[open-questions.md](docs/open-questions.md)), and neither is done yet.
+
+Open the link, pick your store and approve the install.
+
+### Set it up
+
+1. **Create the payment method** (Shopify admin, before your first CoDi order). Settings → Payments → Manual payment
+   methods → *Create custom payment method*, named exactly **`Pagar con CoDi (pey)`**. The app finds its orders by
+   that name. Make the phone field required at checkout. Exact text for the method:
+   [reference/shopify.md §4](docs/reference/shopify.md#4-the-manual-payment-method).
+2. **Open the app** in your Shopify admin. Its page has four numbered steps; each shows **Listo** when done.
+
+| Step in the app | What you do |
+|-----------------|-------------|
+| **1 · Conecta tu llave** | Create a pey API key only for this store in portal.pey.mx and paste it. pey allows one webhook URL per key, so don't reuse another integration's key. |
+| **2 · Webhook** | Copy the URL the app shows into portal.pey.mx → Desarrollador → ⚙ en tu llave → URL del Webhook, then paste back the webhook secret (`whsec_…`). |
+| **3 · Prueba de $0.01** | Enter your own phone and approve the $0.01 MXN request in your bank app. In production, real amounts are charged only after this passes. |
+| **4 · Hazte visible para agentes** | Copy the `agents.md.liquid` template into your theme (Tienda online → Temas → Editar código → Templates), then press **Verificar**. It tells AI agents that your store takes CoDi. |
+
+Optional: add the Thank-you block **CoDi: estado del pago** in the checkout editor, so the buyer sees the payment
+turn **Pagado** live ([thank-you-extension.md](docs/features/thank-you-extension.md)).
+
+### What happens at checkout
+
+1. The buyer picks **Pagar con CoDi (pey)** and places the order. It stays pending.
+2. The app sends a CoDi request with your pey key to the phone on the order. The buyer approves it in their bank
+   app.
+3. pey confirms the payment, and the app marks the Shopify order **Paid**. The money is in your account.
+4. Unpaid after the request expires: the order stays pending and nothing is charged. A late payment still marks it
+   paid. A duplicate or a different amount is flagged for you, never marked paid twice.
+
+AI agents reach the same checkout: any agent that speaks UCP can build the cart and hand the buyer the checkout
+link, and agents with the AR2P MCP server can pay in the chat
+([standards in the `ar2p` repo](https://github.com/JoseCToscano/ar2p/blob/main/docs/standards.md)).
+
+### Troubleshooting
+
+| You see | Do this |
+|---------|---------|
+| "pey rechazó la llave…" | The key is inactive or incomplete. Copy it again from portal.pey.mx. |
+| "Tu cuenta CoDi aún no está activa en pey…" | Ask pey to enable CoDi on your account, then repeat step 3. |
+| The self-test says **Expiró** | Approve within about 6 minutes, then send another (up to 5 a day). |
+| Orders never get a CoDi request | Check the payment method's name is exactly `Pagar con CoDi (pey)` and the order has a 10-digit phone. Orders placed before step 1 aren't charged; charge those by hand. |
+| Step 4 says it can't find the section | Shopify caches `agents.md`: wait a minute and press Verificar again. A storefront password hides it from agents. |
+
+Every screen message and edge case: [merchant-onboarding.md](docs/features/merchant-onboarding.md). For operators
+(stuck charges, refunds, disabling payments): the [runbook](docs/reference/runbook.md).
 
 ## See it work
 
@@ -122,6 +175,22 @@ a green local `make test` without the link has not run them. CI always links `ar
 Start at [docs/README.md](docs/README.md). Terms: [docs/glossary.md](docs/glossary.md). Agents: [CLAUDE.md](CLAUDE.md). Stack: Python 3.12 on AWS Lambda,
 API Gateway, DynamoDB, SQS and EventBridge Scheduler, deployed with AWS CDK; the Thank-you block is a Shopify checkout
 UI extension.
+
+## Run your own
+
+To deploy it to your own AWS account and Shopify app: [docs/reference/self-host.md](docs/reference/self-host.md).
+In short: create the app in the Shopify Dev Dashboard, put its client secret in Secrets Manager, then
+
+```sh
+AR2P=../ar2p scripts/deploy_clean.sh dev -c shopifyClientId=<client_id>
+```
+
+and point `shopify.app.toml` at the stack outputs (`shopify app deploy`). The agent path also needs a deployed
+`ar2p` platform (`-c ucp_platform_profile=… -c ucp_platform_issuer=… -c ucp_platform_jwks=…`).
+
+**Real money, no sandbox.** pey has no test environment. Outside prod the stack refuses live pey unless you pass
+`-c peyLive=true`, and then caps charges at 0.01 MXN (`PEY_MAX_LIVE_AMOUNT=0.01`) to one phone. Keep it that way
+until you mean it.
 
 ## License
 
