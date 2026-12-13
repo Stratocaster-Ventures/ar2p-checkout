@@ -1,8 +1,9 @@
 """Admin GraphQL for the agent path (UCP): shop facts, catalog search, draft orders. Pinned to 2026-10.
 
 Every document below was validated against the 2026-10 Admin schema with the shopify.dev validator (Dec 1,
-2026). Scopes: `read_products`, `write_draft_orders`, and new in this PR `read_legal_policies` (shop policies)
-and `read_payment_terms` (the draft's terms, checked before completing).
+2026; `inventoryItem { requiresShipping }` on Dec 12, 2026, readable with `read_products`). Scopes:
+`read_products`, `write_draft_orders`, `read_legal_policies` (shop policies) and `read_payment_terms` (the
+draft's terms, checked before completing).
 Spike S4 (`docs/spikes/S04-draft-orders.md`): `draftOrderComplete(paymentPending:)` is deprecated; a draft
 created with "due on receipt" payment terms completes into a payment-pending order instead, and the
 existing settle path marks it paid with `orderMarkAsPaid`.
@@ -46,6 +47,7 @@ query VariantsForCheckout($ids: [ID!]!) {
       id
       availableForSale
       product { status publishedAt }
+      inventoryItem { requiresShipping }
     }
   }
 }
@@ -259,11 +261,12 @@ def search_products(
     return list(out.get("nodes") or []), bool(page.get("hasNextPage")), page.get("endCursor")
 
 
-def sellable_variants(admin: ShopifyAdmin, ids: list[str]) -> set[str]:
-    """The subset of `ids` that are active, on the Online Store, and available for sale right now."""
+def sellable_variants(admin: ShopifyAdmin, ids: list[str]) -> dict[str, bool]:
+    """The `ids` that are active, on the Online Store, and available for sale right now, each mapped to
+    whether it needs shipping (`inventoryItem.requiresShipping`; unknown counts as needing it)."""
     nodes = admin.call(VARIANTS_QUERY, {"ids": ids}).get("nodes") or []
     return {
-        n["id"]
+        n["id"]: (n.get("inventoryItem") or {}).get("requiresShipping") is not False
         for n in nodes
         if n
         and n.get("availableForSale")

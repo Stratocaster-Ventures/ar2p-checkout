@@ -59,8 +59,9 @@ def _pesos(centavos: int) -> str:
     return f"${Decimal(centavos).scaleb(-2):,.2f}"
 
 
-def snapshot(draft: shopify.Draft, links: list[dict[str, str]]) -> str:
-    """What `get` renders without calling Shopify: Shopify's own line items, totals and the shop's links."""
+def snapshot(draft: shopify.Draft, links: list[dict[str, str]], ships: bool = True) -> str:
+    """What `get` renders without calling Shopify: Shopify's own line items, totals and the shop's links.
+    A cart where nothing ships has no fulfillment total."""
     lines = [
         {
             "id": f"li_{i}",
@@ -74,7 +75,8 @@ def snapshot(draft: shopify.Draft, links: list[dict[str, str]]) -> str:
         for i, li in enumerate(draft.lines, start=1)
     ]
     totals: list[dict[str, Any]] = [{"type": "subtotal", "amount": draft.subtotal}]
-    totals.append({"type": "fulfillment", "display_text": "Envío", "amount": draft.shipping})
+    if ships:
+        totals.append({"type": "fulfillment", "display_text": "Envío", "amount": draft.shipping})
     if draft.tax and not draft.taxes_included:  # included IVA is already inside subtotal and total
         totals.append({"type": "tax", "display_text": "Impuestos", "amount": draft.tax})
     totals.append({"type": "total", "amount": draft.total})
@@ -141,7 +143,8 @@ def _state(
             return "ready_for_complete", [], {}  # order placed, no request yet (a crash): complete again
         if now >= datetime.fromisoformat(item["expiresAt"]):
             return "canceled", [], {}
-        if not item.get("ready"):
+        # `ready`: an address is on the draft. `ships` absent (older items): the cart needs shipping.
+        if item.get("ships", True) and not item.get("ready"):
             return (
                 "incomplete",
                 [msg("missing", "Falta la dirección de envío.", "recoverable", "$.fulfillment")],
@@ -219,18 +222,26 @@ def _charge(ctx: Ctx, item: dict[str, Any]) -> Charge | None:
 
 
 def _draft_input(
-    ctx: Ctx, lines: list[tuple[str, int]], address: dict[str, Any] | None, mail: str | None
+    ctx: Ctx,
+    lines: list[tuple[str, int]],
+    address: dict[str, Any] | None,
+    mail: str | None,
+    ships: bool,
+    updating: bool = False,
 ) -> dict[str, Any]:
-    shipping = shopify.cents(ctx.shop.agent_shipping)  # validates the merchant's setting
     out: dict[str, Any] = {
         "lineItems": [{"variantId": v, "quantity": q} for v, q in lines],
-        "shippingLine": {
-            "title": "Envío",
-            "priceWithCurrency": {"amount": str(Decimal(shipping).scaleb(-2)), "currencyCode": "MXN"},
-        },
         "presentmentCurrencyCode": "MXN",
         "tags": ["ar2p-agent"],
     }
+    # Nothing ships: no fee. A new draft gets no shipping line; an update sets a $0 one, because leaving it
+    # out keeps the old fee and clearing it with null isn't documented (Q-UCP-NO-SHIPPING).
+    if ships or updating:
+        shipping = shopify.cents(ctx.shop.agent_shipping) if ships else 0  # validates the merchant's setting
+        out["shippingLine"] = {
+            "title": "Envío",
+            "priceWithCurrency": {"amount": str(Decimal(shipping).scaleb(-2)), "currencyCode": "MXN"},
+        }
     if address:
         out["shippingAddress"] = address
     if mail:
@@ -243,26 +254,28 @@ def _check_draft(draft: shopify.Draft) -> None:
         raise BusinessError("payment_failed", "CoDi solo cobra en MXN, hasta $1,000,000.00.", "unrecoverable")
 
 
-def _sellable(admin: Any, lines: list[tuple[str, int]]) -> None:
+def _sellable(admin: Any, lines: list[tuple[str, int]]) -> bool:
+    """Refuse unsellable lines; True if any line needs shipping."""
     ok = shopify.sellable_variants(admin, [v for v, _ in lines])
     for i, (v, _) in enumerate(lines):
         if v not in ok:
             raise BusinessError(
                 "item_unavailable", "Ese producto no está disponible.", path=f"$.line_items[{i}]"
             )
+    return any(ok[v] for v, _ in lines)
 
 
 def create(ctx: Ctx, body: dict[str, Any]) -> dict[str, Any]:
     lines, address, mail = parse_lines(body), parse_address(body), email(body)
     admin = ctx.deps.admin_for(ctx.shop)
-    _sellable(admin, lines)
+    ships = _sellable(admin, lines)
     info = shopify.shop_info(admin)
     if info.currency != "MXN" or info.receipt_terms_id is None:
         raise BusinessError(
             "store_not_configured", "Esta tienda no puede vender con CoDi ahora.", "unrecoverable"
         )
     terms = {"paymentTerms": {"paymentTermsTemplateId": info.receipt_terms_id}}
-    draft = shopify.create_draft(admin, _draft_input(ctx, lines, address, mail) | terms)
+    draft = shopify.create_draft(admin, _draft_input(ctx, lines, address, mail, ships) | terms)
     _check_draft(draft)
     now, checkout_id = ctx.deps.now(), ctx.new_id()
     links = [{"type": t, "url": u} for t, u in info.links]
@@ -270,8 +283,9 @@ def create(ctx: Ctx, body: dict[str, Any]) -> dict[str, Any]:
         "checkoutId": checkout_id,
         "shop": ctx.shop.shop,
         "draftOrderId": draft.gid,
-        "snapshot": snapshot(draft, links),
+        "snapshot": snapshot(draft, links, ships),
         "ready": address is not None,
+        "ships": ships,
         "createdAt": now.isoformat(),
     }
     ctx.store.create(item, now + SESSION_TTL)
@@ -297,13 +311,13 @@ def update(ctx: Ctx, checkout_id: str, body: dict[str, Any]) -> dict[str, Any]:
     if not ctx.store.lock_update(checkout_id, ctx.deps.now()):
         raise UcpError(409, "checkout_locked", "El pago ya empezó o hay otro cambio en curso.")
     admin = ctx.deps.admin_for(ctx.shop)
-    _sellable(admin, lines)
-    draft = shopify.update_draft(admin, item["draftOrderId"], _draft_input(ctx, lines, address, mail))
+    ships = _sellable(admin, lines)
+    draft_input = _draft_input(ctx, lines, address, mail, ships, updating=True)
+    draft = shopify.update_draft(admin, item["draftOrderId"], draft_input)
     _check_draft(draft)
     links = json.loads(item["snapshot"])["links"]
-    if not ctx.store.save_snapshot(
-        checkout_id, snapshot(draft, links), bool(item.get("ready")) or bool(address)
-    ):
+    ready = bool(item.get("ready")) or bool(address)
+    if not ctx.store.save_snapshot(checkout_id, snapshot(draft, links, ships), ready, ships):
         raise UcpError(409, "checkout_locked", "El pago ya empezó; este checkout no se puede cambiar.")
     return render(ctx, _load(ctx, checkout_id), None)
 

@@ -83,6 +83,64 @@ def test_update_recomputes_in_shopify_and_get_reads_the_snapshot(world: World) -
     assert got == updated and sum(world.shopify.calls.values()) == calls  # GET never calls Shopify
 
 
+# ---- carts where nothing ships (inventoryItem.requiresShipping = false) ------------------------------
+
+
+def test_the_variants_query_asks_shopify_whether_each_line_ships() -> None:
+    # The fake answers this field; the document must select it (validated against Admin 2026-10).
+    assert "inventoryItem { requiresShipping }" in checkouts.shopify.VARIANTS_QUERY
+
+
+def test_a_cart_where_nothing_ships_completes_without_address_or_shipping(world: World) -> None:
+    cent = world.shopify.add(301, "Un centavo", "0.01", requires_shipping=False)
+    co = create(world, (cent, 1), address=False)
+    assert_checkout(co)
+    assert co["status"] == "ready_for_complete" and "messages" not in co
+    assert {t["type"]: t["amount"] for t in co["totals"]} == {"subtotal": 1, "total": 1}
+    sent = world.shopify.draft_inputs[0]
+    assert "shippingLine" not in sent and "shippingAddress" not in sent
+    out = complete(world, co, amount=1)
+    assert out["status"] == "complete_in_progress" and len(world.pey.pushes) == 1
+    again = complete(world, co, amount=1)  # idempotency unchanged: same Action, no second push or order
+    assert again["actions"] == out["actions"] and len(world.pey.pushes) == 1
+    assert world.shopify.calls["DraftComplete"] == 1
+
+
+def test_an_address_sent_for_a_cart_where_nothing_ships_is_kept_without_a_fee(world: World) -> None:
+    cent = world.shopify.add(301, "Un centavo", "0.01", requires_shipping=False)
+    co = create(world, (cent, 1))
+    assert co["status"] == "ready_for_complete" and total(co) == 1
+    assert world.shopify.draft_inputs[0]["shippingAddress"]["countryCode"] == "MX"
+
+
+def test_a_mixed_cart_without_address_is_missing_the_address(world: World) -> None:
+    cent = world.shopify.add(301, "Un centavo", "0.01", requires_shipping=False)
+    co = create(world, (cent, 1), (world.mug, 1), address=False)
+    assert co["status"] == "incomplete"
+    assert co["messages"][0]["code"] == "missing" and co["messages"][0]["severity"] == "recoverable"
+    assert co["messages"][0]["path"] == "$.fulfillment"
+    assert complete(world, co, amount=1 + 64900 + 9900)["status"] == "incomplete" and not world.pey.pushes
+
+
+def test_update_between_shipping_and_non_shipping_carts_moves_the_fee_and_the_missing_address(
+    world: World,
+) -> None:
+    cent = world.shopify.add(301, "Un centavo", "0.01", requires_shipping=False)
+    co = create(world, (cent, 1), address=False)
+    to_mug = checkouts.update(world.ctx, co["id"], checkout_body((world.mug, 1), address=False))
+    assert to_mug["status"] == "incomplete" and total(to_mug) == 64900 + 9900  # now it ships: fee, address
+    back = checkouts.update(world.ctx, co["id"], checkout_body((cent, 1), address=False))
+    assert back["status"] == "ready_for_complete" and total(back) == 1
+    # Leaving shippingLine out of an update would keep the old fee: it is set to $0 instead.
+    assert world.shopify.draft_inputs[-1]["shippingLine"]["priceWithCurrency"]["amount"] == "0.00"
+
+
+def test_a_checkout_stored_before_ships_existed_still_needs_an_address(world: World) -> None:
+    co = create(world, address=False)
+    world.ctx.store._table.update_item(Key={"checkoutId": co["id"]}, UpdateExpression="REMOVE ships")
+    assert checkouts.get(world.ctx, co["id"])["status"] == "incomplete"
+
+
 @pytest.mark.parametrize(
     "bad",
     [
