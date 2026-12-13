@@ -177,3 +177,17 @@ def test_admin_token_failures_map_to_clean_errors(
     world.ctx.deps.admin_for = no_token
     got_status, body = call(world, api.CREATE, checkout_body((world.mug, 1)))
     assert (got_status, body["code"]) == (status, code)
+
+
+def test_handler_environment_is_production_whenever_pey_is_live(monkeypatch):
+    # Pey has no sandbox: a dev stage on live Pey must not advertise "sandbox" to agents.
+    from ar2p_checkout.ucp.api import handler_environment
+
+    monkeypatch.setenv("STAGE", "dev")
+    monkeypatch.delenv("PEY_LIVE", raising=False)
+    assert handler_environment() == "sandbox"
+    monkeypatch.setenv("PEY_LIVE", "1")
+    assert handler_environment() == "production"
+    monkeypatch.delenv("PEY_LIVE")
+    monkeypatch.setenv("STAGE", "prod")
+    assert handler_environment() == "production"

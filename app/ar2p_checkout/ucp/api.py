@@ -41,6 +41,7 @@ from aws_lambda_powertools import Logger
 from botocore.config import Config
 
 from ar2p_checkout import payment, worker
+from ar2p_checkout.pey_setup import pey_live
 from ar2p_checkout.shop_tokens import RefreshFailedError, ShopNotActiveError
 from ar2p_checkout.shopify_admin import ShopifyError
 from ar2p_checkout.shops import Shop, ShopNotFound
@@ -359,10 +360,15 @@ def route(
         return _error(503, "upstream_unavailable", "La tienda no responde; intenta de nuevo en un minuto.")
 
 
+def handler_environment() -> str:
+    """Pey has no sandbox: a stage that talks to live Pey is "production"; "sandbox" means the simulator."""
+    return "production" if pey_live() else "sandbox"
+
+
 @worker.metrics.log_metrics  # flushes ChargeNeedsAttention when complete's push outcome is unknown
 @logger.inject_lambda_context(clear_state=True)
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
-    environment = "production" if os.environ.get("STAGE") == "prod" else "sandbox"
+    environment = handler_environment()
     try:
         seconds_left = lambda: context.get_remaining_time_in_millis() / 1000  # noqa: E731
         try:
