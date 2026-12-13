@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Date** | Dec 12, 2026 (time-box 2 h) |
-| **Status** | Prototype green offline (`tests/ucp/test_open_tier.py`, `make check` 702 passed). Nothing deployed, no live Pey. Built in the S21 PR (T1–T9, T11); T10 (MCP binding) not built. |
+| **Status** | Prototype green offline (`tests/ucp/test_open_tier.py`, `make check` 702 passed). Nothing deployed, no live Pey. Built in PR #42 (S21) (T1–T9, T11); T10 (MCP binding) not built. |
 | **Decision** | [ADR 014](../adr/014-open-tier-for-any-ucp-agent.md) (proposed) |
 | **Answers / opens** | Q-UCP-AGENT-AUTH (partly), new Q-S21-* in [open-questions](../open-questions.md) |
 

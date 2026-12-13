@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | shipped (PR #8, 2026-12-01). Tier 0 (any UCP agent, AC13–AC21): in PR (S21). No `cancel` route yet. Live check of RECEIPT terms: steps in [S04](../spikes/S04-draft-orders.md). |
+| **Status** | shipped (PR #8, 2026-12-01). Tier 0 (any UCP agent, AC13–AC21): in PR #42 (S21). No `cancel` route yet. Live check of RECEIPT terms: steps in [S04](../spikes/S04-draft-orders.md). |
 | **Code** | `app/ar2p_checkout/ucp/` (`api`, `auth`, `catalog`, `checkouts`, `store`, `admin`, `limits`, `agent_profile`); `infra/ar2p_checkout_infra/ucp_api.py` |
 | **Related** | [architecture.md §4.2](../architecture.md); [reference/shopify.md §5, §6](../reference/shopify.md#5-draft-orders-agent-path); [ADR 005](../adr/005-uncertain-push-needs-attention.md), [008](../adr/008-push-intent-lease.md), [009](../adr/009-agent-orders-complete-with-receipt-terms.md), [014](../adr/014-open-tier-for-any-ucp-agent.md); [spike S21](../spikes/S21-open-codi-handler.md); [codi-checkout-payment](codi-checkout-payment.md); [merchant-onboarding §5](merchant-onboarding.md); US-16, US-17; Q-UCP-*, Q-S21-* |
 

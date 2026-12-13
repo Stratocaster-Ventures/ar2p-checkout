@@ -1,6 +1,6 @@
 # 014: An open tier lets any UCP agent complete with a phone, behind a shop opt-in
 
-Status: proposed (Dec 12, 2026; built in the S21 PR). Spike: [S21](../spikes/S21-open-codi-handler.md). Feature:
+Status: proposed (Dec 12, 2026; built in PR #42 (S21)). Spike: [S21](../spikes/S21-open-codi-handler.md). Feature:
 [ucp-business-endpoint](../features/ucp-business-endpoint.md) AC3, AC13–AC21; [merchant-onboarding §5](../features/merchant-onboarding.md).
 
 ## Context

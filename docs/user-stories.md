@@ -55,7 +55,7 @@ As a merchant, I tell AI agents my store takes CoDi, so a shopper's agent can bu
 - Given an agent reads my `/agents.md`, then it learns it can hand the shopper the checkout link to pay with
   "Pagar con CoDi (pey)", or pay in-chat through the AR2P MCP server within the shopper's spending rules.
 
-**US-08 Let any UCP agent request CoDi payments** · [merchant-onboarding](features/merchant-onboarding.md) §5, [ucp-business-endpoint](features/ucp-business-endpoint.md) · in PR (S21)
+**US-08 Let any UCP agent request CoDi payments** · [merchant-onboarding](features/merchant-onboarding.md) §5, [ucp-business-endpoint](features/ucp-business-endpoint.md) · in PR #42 (S21)
 As a merchant, I choose whether any agent that speaks UCP can send CoDi payment requests for my store.
 - Given app home step 5, then the switch "Permitir que cualquier agente compatible con UCP envíe solicitudes de cobro
   CoDi" is off until I turn it on, and it says "El comprador aprueba cada pago en su banco y aplican límites: un tope
@@ -127,7 +127,7 @@ As a shopper talking to an AI agent, I can buy from a store and approve the CoDi
   address and I pay no shipping; given something ships and I gave no address, then the agent is told
   "Falta la dirección de envío." and asks me for it before paying.
 
-**US-17 Any UCP agent can request a CoDi payment; I approve it in my bank** · [ucp-business-endpoint](features/ucp-business-endpoint.md) AC13–AC21 · in PR (S21)
+**US-17 Any UCP agent can request a CoDi payment; I approve it in my bank** · [ucp-business-endpoint](features/ucp-business-endpoint.md) AC13–AC21 · in PR #42 (S21)
 As a shopper using any agent that speaks UCP (with nothing from AR2P installed), I can buy from a store that opted
 in and pay with CoDi by approving the request in my bank app.
 - Given the store's agents.md says so, when the agent creates a checkout and completes it with my 10-digit phone,
