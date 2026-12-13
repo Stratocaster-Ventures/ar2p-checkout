@@ -36,7 +36,8 @@ VIEW = {
     State.NEEDS_ATTENTION: "checking",
     State.REFUNDED_MANUAL: "refunded",
 }
-_ORDER_ID = re.compile(r"^gid://shopify/Order/(\d{1,20})$")
+# The Thank-you page sends `OrderIdentity` GIDs (same number as the Admin `Order` id); others send `Order`.
+_ORDER_ID = re.compile(r"^gid://shopify/(?:Order|OrderIdentity)/(\d{1,20})$")
 
 
 @cache

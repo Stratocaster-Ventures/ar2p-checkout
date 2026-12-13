@@ -15,7 +15,9 @@ The push is already sent by `orders/create` (codi-checkout-payment.md) with the 
 only has to show its state. `GET /ext/charges?order_id=<order GID>` (`ext_api.py`):
 
 - Verifies the session token with `verify_checkout_ui_ext_req`. The shop comes only from its `dest`.
-- Accepts only `gid://shopify/Order/<n>` (`OrderConfirmationApi.order.id`, "a GID in the GraphQL Admin API"). It
+- Accepts `gid://shopify/Order/<n>` and `gid://shopify/OrderIdentity/<n>`. The live Thank-you page sends
+  `OrderIdentity` (`OrderConfirmationApi.order.id`, seen Dec 13 on #1019) with the same `<n>` as the Admin order id;
+  until Dec 13 the API answered it with 400, so the block never showed. It
   reads the order's head charge, `Charges` `GetItem` only, and returns `{status, amountCentavos, expiresAt?}`:
   `pending` (CREATED: not sent yet, so the block never asks to approve), `requested`, `paid`, `checking` (NEEDS_ATTENTION:
   money may or may not have moved, so the copy is neutral, never "paid" or "failed"), `expired`, `failed`,
