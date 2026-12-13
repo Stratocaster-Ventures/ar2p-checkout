@@ -209,6 +209,8 @@ The CMK `alias/ar2p-checkout-{stage}-secrets` that encrypts per-shop secrets has
 |------|---------------------|--------|
 | Checkout | The merchant deactivates the manual payment method (default name "Pagar con CoDi (pey)") in Shopify admin payment settings | New orders don't carry the gateway; the worker ignores them (`payment.start_charge` compares `manualMethodName`) |
 | Checkout and agents | The merchant uninstalls the app | `app/uninstalled` sets `UNINSTALLED` and removes tokens and Pey secrets (`shop_tokens.mark_uninstalled`). The worker ignores the shop's orders, Pey webhooks get 401, UCP answers 404. A charge already paid but unsettled goes to `NEEDS_ATTENTION`; a pending one expires with `shop_uninstalled` (§2.2). The Pey key must be re-entered after reinstall |
+| Any-agent CoDi (tier 0, S21) | The merchant turns off app home step 5 "Permitir que cualquier agente compatible con UCP…", or an operator sets `agentOpenEnabled = false` (same command as below) | Agents other than the AR2P platform get 403 again; the platform path is untouched. Pushes already sent stay valid until they expire. Spike in tier-0 pushes: alarm `Tier0PushSpike`; find the shop in `ucp.tier0.push` / `ucp.tier0.refused` logs |
+| Tier-0 counters | Rotating the Shopify client secret (and redeploying) changes the HMAC key the `RateLimits` keys are derived from, so every tier-0 counter starts again from zero (at most a day of history; Q-S21-PEPPER). Rotate when tier-0 traffic is quiet | — |
 | Agents only | `agentSalesEnabled` on the shop's `Shops` row. No UI writes it yet (wizard step 6 is planned), so it is a direct DynamoDB update | `ucp/api.py` answers 404 on every UCP route when it isn't `true` |
 
 ```sh

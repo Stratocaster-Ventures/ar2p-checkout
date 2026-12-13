@@ -15,17 +15,23 @@ from tests.ucp.conftest import PLATFORM_PROFILE, SHOP_KEY, UCP, World, assert_va
 AGENT = {"UCP-Agent": f'profile="{PLATFORM_PROFILE}"'}
 
 
+def _no_fetch(url: str) -> None:
+    raise AssertionError(f"unexpected profile fetch: {url}")
+
+
 def call(w: World, route: str, body: Any = None, headers: dict[str, str] | None = AGENT,
-         cid: str | None = None, key: str = SHOP_KEY) -> tuple[int, Any]:  # fmt: skip
+         cid: str | None = None, key: str = SHOP_KEY, ip: str = "203.0.113.7",
+         verify_profile: Any = _no_fetch) -> tuple[int, Any]:  # fmt: skip
     event: dict[str, Any] = {
         "routeKey": route,
         "pathParameters": {"shopKey": key} | ({"id": cid} if cid else {}),
         "headers": headers or {},
-        "requestContext": {"domainName": "api.test"},
+        "requestContext": {"domainName": "api.test", "http": {"sourceIp": ip}},
     }
     if body is not None:
         event["body"] = json.dumps(body)
-    out = api.route(event, w.ctx.deps, w.ctx.store, w.ctx.platform, "sandbox")
+    out = api.route(event, w.ctx.deps, w.ctx.store, w.ctx.platform, "sandbox", lim=w.limiter,
+                    verify_profile=verify_profile)  # fmt: skip
     return out["statusCode"], json.loads(out["body"])
 
 

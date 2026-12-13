@@ -55,7 +55,17 @@ As a merchant, I tell AI agents my store takes CoDi, so a shopper's agent can bu
 - Given an agent reads my `/agents.md`, then it learns it can hand the shopper the checkout link to pay with
   "Pagar con CoDi (pey)", or pay in-chat through the AR2P MCP server within the shopper's spending rules.
 
-**US-06 See and reconcile my CoDi charges** · [merchant-onboarding](features/merchant-onboarding.md) · planned
+**US-08 Let any UCP agent request CoDi payments** · [merchant-onboarding](features/merchant-onboarding.md) §5, [ucp-business-endpoint](features/ucp-business-endpoint.md) · in PR #42 (S21)
+As a merchant, I choose whether any agent that speaks UCP can send CoDi payment requests for my store.
+- Given app home step 5, then the switch "Permitir que cualquier agente compatible con UCP envíe solicitudes de cobro
+  CoDi" is off until I turn it on, and it says "El comprador aprueba cada pago en su banco y aplican límites: un tope
+  por pedido y un máximo de solicitudes por celular."
+- Given I turn it on, then my agents.md template changes to tell agents how to pay with CoDi, and step 4 asks me to
+  copy it again; given I turn it off, then strangers get 403 again and the template goes back to the hand-off text.
+- Given it is on, then no agent can request more than the per-order cap ($2,000 MXN by default), nor more than 30
+  requests an hour for my store.
+
+ · [merchant-onboarding](features/merchant-onboarding.md) · planned
 As a merchant, I see every CoDi charge and act on the ones that need me.
 - Given the *Cobros* page, then each charge shows date, order, amount, state, phone ••••XX78, CoDi folio and seconds
   to pay, filterable by Pendientes, Pagados, Requieren atención.
@@ -116,6 +126,17 @@ As a shopper talking to an AI agent, I can buy from a store and approve the CoDi
 - Given nothing in my cart ships (the merchant turned off *requires shipping*), then the agent doesn't ask for my
   address and I pay no shipping; given something ships and I gave no address, then the agent is told
   "Falta la dirección de envío." and asks me for it before paying.
+
+**US-17 Any UCP agent can request a CoDi payment; I approve it in my bank** · [ucp-business-endpoint](features/ucp-business-endpoint.md) AC13–AC22 · in PR #42 (S21)
+As a shopper using any agent that speaks UCP (with nothing from AR2P installed), I can buy from a store that opted
+in and pay with CoDi by approving the request in my bank app.
+- Given the store's agents.md says so, when the agent creates a checkout and completes it with my 10-digit phone,
+  then one CoDi request for Shopify's total reaches my bank app, the agent tells me to approve it, and once I pay
+  the order turns paid by itself (US-11). Nobody but me can approve it.
+- Given the agent repeats `complete`, then I still get one request and the store one order.
+- Given someone else's agent types my number, then I get at most 3 requests in 10 minutes and 10 a day across all
+  stores, at most 3 for one checkout, none above the cap, and I can simply ignore them (nothing is charged).
+- Given the store didn't opt in, then the agent is refused and can only hand me the store's checkout link.
 
 ## Operator
 

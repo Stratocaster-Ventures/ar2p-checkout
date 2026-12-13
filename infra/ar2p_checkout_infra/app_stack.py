@@ -150,6 +150,9 @@ class CheckoutAppStack(cdk.Stack):
         # TTL is a separate `ttl` (epoch seconds) the app sets to expiresAt + 7 days, like Events, so a
         # pending charge or late payment never loses its checkout when the UCP session itself expires.
         self.checkouts = table("Checkouts", "checkoutId", ttl="ttl", gsis={"byShop": ("shop",)})
+        # Tier-0 counters (S21, ADR 014): `key` = `{limit}#{hmac(subject)}#{window}`, `n`, TTL `expiresAt`.
+        # Short-lived abuse counters, rebuilt by traffic: PITR/RETAIN follow the stage like every table.
+        self.rate_limits = table("RateLimits", "key", ttl="expiresAt")
 
         # One CMK per stage for envelope encryption of per-shop secrets (§3). The account root may only
         # administer it, not use it, so the key policy plus KMS grants decide who decrypts (`kms:Create*`

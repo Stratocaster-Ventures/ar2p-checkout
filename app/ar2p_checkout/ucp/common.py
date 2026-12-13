@@ -7,6 +7,7 @@ address capped at 120 chars per field, and exactly one `codi_phone` instrument f
 
 from __future__ import annotations
 
+import os
 import re
 import uuid
 from collections.abc import Callable
@@ -18,6 +19,7 @@ from ar2p.phone import normalize_phone
 from ar2p_checkout import payment
 from ar2p_checkout.shops import Shop
 from ar2p_checkout.ucp.auth import Platform
+from ar2p_checkout.ucp.limits import Limiter
 from ar2p_checkout.ucp.store import CheckoutStore
 
 UCP_VERSION = "2026-08-25"
@@ -31,6 +33,9 @@ MAX_FIELD = 120
 SESSION_TTL = timedelta(hours=6)  # UCP's default checkout TTL
 # No reserveInventoryUntil on drafts: UCP-Agent is a claim, so anyone could hold stock; inventory is committed
 # only by draftOrderComplete after a verified authorization (review of this PR; Q-UCP-AGENT-AUTH).
+# Tier 0 (S21, ADR 014): an agent that isn't the AR2P platform completes with the phone alone; bank approval
+# is the only consent, so the amount is capped well below the mandate tier. Stack value `TIER0_MAX_CENTAVOS`.
+OPEN_MAX_CENTAVOS = 200_000  # $2,000.00 MXN default
 PUSH_BUDGET = 25.0  # seconds left in the invocation needed to start a push: Pey create deadline 20 s + margin
 _VARIANT = re.compile(r"gid://shopify/ProductVariant/[0-9]{1,20}")
 _REGION_CODE = re.compile(r"[A-Z]{2,4}")
@@ -70,10 +75,21 @@ class Ctx:
     environment: str  # handler config `environment`: "production" in prod, else "sandbox"
     new_id: Callable[[], str] = field(default=lambda: "chk_" + uuid.uuid4().hex)
     time_left: Callable[[], float] = field(default=lambda: float("inf"))  # seconds left in this invocation
+    tier: str = "platform"  # "platform": mandate JWS at complete; "open": any agent, bank approval only (S21)
+    limiter: Limiter | None = None  # tier-0 counters; None on the open tier refuses every push (fail closed)
 
     @property
     def handler_id(self) -> str:
         return handler_id(self.shop)
+
+
+def open_max_centavos() -> int:
+    """The tier-0 per-order cap; a bad or non-positive value falls back to the default (never uncapped)."""
+    try:
+        value = int(os.environ.get("TIER0_MAX_CENTAVOS", OPEN_MAX_CENTAVOS))
+    except ValueError:
+        return OPEN_MAX_CENTAVOS
+    return value if value > 0 else OPEN_MAX_CENTAVOS
 
 
 def handler_id(shop: Shop) -> str:
@@ -87,7 +103,7 @@ def business_config(ctx: Ctx) -> dict[str, Any]:
         "currency": "MXN",
         "beneficiary_name": ctx.shop.display_name[:60],
         "request_expiration_seconds": ctx.shop.expiration_sec,
-        "max_amount": 100_000_000,
+        "max_amount": open_max_centavos() if ctx.tier == "open" else 100_000_000,
         "supports_qr": False,
     }
 

@@ -28,6 +28,7 @@ from ar2p_checkout.charges import ChargeRepository
 from ar2p_checkout.shops import ShopStore
 from ar2p_checkout.ucp.auth import Platform, phone_binding
 from ar2p_checkout.ucp.common import Ctx
+from ar2p_checkout.ucp.limits import Limiter
 from ar2p_checkout.ucp.store import CheckoutStore
 from tests.charges.conftest import FAKE_CREDS
 from tests.payment.conftest import T0, Clock, FakePey, plain_decrypt
@@ -74,6 +75,7 @@ def make_tables(ddb: Any, prefix: str) -> tuple[str, str, str]:
                                 "byStateDue": ("state", "expiresAt")})  # fmt: skip
     table(shops, "shop", {"byShopKey": ("shopKey",)})
     table(checkouts, "checkoutId", {"byShop": ("shop",)})
+    table(f"{prefix}-RateLimits", "key", {})
     return charges, shops, checkouts
 
 
@@ -168,6 +170,8 @@ class World:
     scheduled: list[Any]
     mug: str
     plate: str
+    limiter: Limiter
+    limits_table: Any
 
 
 @contextmanager
@@ -195,7 +199,10 @@ def make_world() -> Iterator[World]:
         platform = Platform.from_config(PLATFORM_PROFILE, PLATFORM_ISSUER, signer.public_jwks())
         ctx = Ctx(deps=deps, store=CheckoutStore(ddb.Table(checkouts)), shop=store.get(SHOP),
                   platform=platform, environment="sandbox")  # fmt: skip
-        yield World(ctx, shopify, pey, clock, repo, signer, ddb.Table(shops), scheduled, mug, plate)
+        limits_table = ddb.Table("ucp-RateLimits")
+        limiter = Limiter(limits_table, b"test-pepper-not-real")
+        yield World(ctx, shopify, pey, clock, repo, signer, ddb.Table(shops), scheduled, mug, plate, limiter,
+                    limits_table)  # fmt: skip
 
 
 @pytest.fixture

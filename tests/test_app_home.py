@@ -482,3 +482,87 @@ def test_concurrent_refresh_keeps_the_pair_stored_first(aws: dict[str, Any]) -> 
     item = row(aws)
     assert item is not None
     assert shop_tokens.decrypt(SHOP, "accessToken", item["accessToken"]["B"]) == "shpat_other"
+
+
+# --- Section 5: the open-tier switch (`POST /app/api/agent-open`, ADR 014) ---
+
+SWITCH_LABEL = "Permitir que cualquier agente compatible con UCP envíe solicitudes de cobro CoDi"
+
+
+def agent_open(
+    aws: dict[str, Any], body: Any, *, method: str = "POST", bearer: bool = True
+) -> dict[str, Any]:
+    token = id_token(aws["secret"])
+    evt = event(app_home.AGENT_OPEN_PATH, bearer=token if bearer else None)
+    if not bearer:
+        evt["rawQueryString"] = f"shop={SHOP}&id_token={token}"
+    evt["requestContext"]["http"]["method"] = method
+    evt["body"] = json.dumps(body)
+    resp = call(evt)
+    resp["json"] = json.loads(resp["body"]) if resp["body"] else None
+    return resp
+
+
+@respx.mock
+def test_agent_open_round_trip(aws: dict[str, Any]) -> None:
+    from ar2p_checkout import agents_md
+
+    respx.post(TOKEN_URL).mock(return_value=token_response())
+    page = call(document(id_token(aws["secret"])))["body"]
+    assert '<s-section heading="5 · Cobros CoDi de cualquier agente">' in page
+    assert f'label="{SWITCH_LABEL}"' in page and f'details="{app_home.AGENT_OPEN_DETAILS}"' in page
+    assert '<s-switch id="ao-switch"' in page and "checked>" not in page  # off by default
+    assert "Las ventas con agentes aún no están activas en esta tienda." in page
+
+    on = agent_open(aws, {"enabled": True})
+    assert on["statusCode"] == 200
+    assert on["json"]["enabled"] is True and on["json"]["message"] == app_home.MSG_AGENT_OPEN_ON
+    assert "/ucp/v1/checkout-sessions" in on["json"]["template"]
+    assert "codi_phone" in on["json"]["template"]
+    item = row(aws)
+    assert item is not None
+    assert item["agentOpenEnabled"] == {"BOOL": True} and "agentOpenChangedAt" in item
+    assert agent_open(aws, {"enabled": True})["json"] == on["json"]  # twice → same state
+    assert "checked>" in call(document(id_token(aws["secret"])))["body"]
+
+    off = agent_open(aws, {"enabled": False})
+    assert off["statusCode"] == 200 and off["json"]["message"] == app_home.MSG_AGENT_OPEN_OFF
+    assert row(aws)["agentOpenEnabled"] == {"BOOL": False}  # type: ignore[index]
+    profile = f"https://{event()['requestContext']['domainName']}/s/{item['shopKey']['S']}/ucp/profile"
+    assert off["json"]["template"] == agents_md.template(profile, "codi_push_ar2p_dev")
+
+
+@pytest.mark.parametrize("body", [{}, {"enabled": "true"}, {"enabled": 1}, {"enabled": None}, ["x"]])
+@respx.mock
+def test_agent_open_needs_a_json_bool(aws: dict[str, Any], body: Any) -> None:
+    respx.post(TOKEN_URL).mock(return_value=token_response())
+    call(document(id_token(aws["secret"])))
+
+    resp = agent_open(aws, body)
+
+    assert resp["statusCode"] == 400
+    assert resp["json"] == {"code": "bad_body", "message": app_home.MSG_AGENT_OPEN_BAD}
+    assert "agentOpenEnabled" not in row(aws)  # type: ignore[operator]
+
+
+@respx.mock
+def test_agent_open_is_bearer_post_only(aws: dict[str, Any]) -> None:
+    respx.post(TOKEN_URL).mock(return_value=token_response())
+    call(document(id_token(aws["secret"])))
+
+    assert agent_open(aws, {"enabled": True}, method="GET")["statusCode"] == 405
+    assert agent_open(aws, {"enabled": True}, bearer=False)["statusCode"] == 405
+    assert "agentOpenEnabled" not in row(aws)  # type: ignore[operator]
+
+
+def test_agent_open_on_uninstalled_or_unknown_shop_is_409(aws: dict[str, Any]) -> None:
+    from ar2p_checkout import pey_setup
+
+    unknown = agent_open(aws, {"enabled": True})
+    assert unknown["statusCode"] == 409 and unknown["json"]["message"] == pey_setup.MSG_NOT_ACTIVE
+    assert row(aws) is None  # the conditional write didn't create a row
+
+    _install(aws, expires_in=timedelta(hours=1))
+    shop_tokens.mark_uninstalled(SHOP, datetime.now(UTC) + timedelta(minutes=1))
+    assert agent_open(aws, {"enabled": True})["statusCode"] == 409
+    assert "agentOpenEnabled" not in row(aws)  # type: ignore[operator]
