@@ -261,8 +261,7 @@ def main() -> int:
     # "Pays late": the buyer approves after we marked it EXPIRED; the simulator pays and signs the webhook.
     late = charge_of[SCENARIOS["pays late (after EXPIRED)"][0]]
     assert late is not None and late.pey_transaction_id is not None
-    txn = sim.transactions[late.pey_transaction_id]
-    sim._mark_paid(txn)
+    txn = sim.store.mark_paid(late.pey_transaction_id)  # the simulator keeps its state in `sim.store`
     sim._deliver("msg_late_" + secrets.token_hex(4), sim._event(txn, "codi.pn.payment_received"))
     with qlock:
         queue.append(({"type": "SWEEP"}, 0))
@@ -272,7 +271,7 @@ def main() -> int:
     for name, (oid, phone, expected) in SCENARIOS.items():
         c = repo.head(SHOP, oid)
         state = c.state if c else None
-        pushes = sum(1 for t in sim.transactions.values() if t["externalMetadata"].get("ref") == oid)
+        pushes = sum(1 for t in sim.store.newest_first() if t["externalMetadata"].get("ref") == oid)
         good = state is expected and shopify.mark_calls[oid] == (1 if expected is State.SETTLED else 0)
         good = good and pushes <= 1
         if oid in BY_WEBHOOK:
