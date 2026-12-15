@@ -201,7 +201,7 @@ def main() -> int:
         repo=ChargeRepository(names["Charges"], names["Shops"], dynamodb=ddb),
         shops=shops,
         # Simulator only: the money cap is raised because no money can move; the phone allowlist stays on.
-        pey_for=lambda s: PeyClient(s.secret("peyApiKey"), base_url=sim_url, stage="dev", timeout=3.0,
+        pey_for=lambda s, payer=None: PeyClient(s.secret("peyApiKey"), base_url=sim_url, stage="dev", timeout=3.0,
                                     max_live_amount=Decimal("1000"), allowed_phones=test_phones),
         admin_for=lambda s: ShopifyAdmin(s.shop, s.secret("accessToken"),
                                          http=httpx.Client(transport=httpx.MockTransport(shopify.router.handler))),

@@ -225,13 +225,13 @@ def test_order_edited_after_the_charge_is_not_marked_paid(world: World) -> None:
 
 
 def test_missing_pey_key_leaves_no_push_intent(world: World) -> None:
-    def broken(shop: object) -> object:
+    def broken(shop: object, payer: object = None) -> object:
         raise RuntimeError("no peyApiKey")
 
     world.deps.pey_for = broken  # type: ignore[assignment]
     with pytest.raises(RuntimeError):
         create(world)
-    world.deps.pey_for = lambda shop: world.pey  # type: ignore[assignment,return-value]
+    world.deps.pey_for = lambda shop, payer=None: world.pey  # type: ignore[assignment,return-value]
     world.clock.advance(seconds=91)
     create(world)  # fixed config: pushes normally, not "uncertain"
     assert world.charge().state is State.REQUESTED and len(world.pey.pushes) == 1
@@ -241,7 +241,7 @@ def test_shop_without_a_pey_key_fails_visibly_once_and_a_later_key_serves_new_or
     shops = world.repo._shops
     shops.update_item(Key={"shop": SHOP}, UpdateExpression="REMOVE peyApiKey")
     # The worker's real behavior: Shop.secret() raises ShopNotFound when the attribute is missing.
-    world.deps.pey_for = lambda shop: (shop.secret("peyApiKey"), world.pey)[1]  # type: ignore[assignment,return-value]
+    world.deps.pey_for = lambda shop, payer=None: (shop.secret("peyApiKey"), world.pey)[1]  # type: ignore[assignment,return-value]
 
     create(world)
     first = world.charge()

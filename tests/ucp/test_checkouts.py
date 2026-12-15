@@ -491,11 +491,12 @@ def _real_client(max_live: str, allowed: str) -> Any:
 
     from ar2p.pey import PeyClient
 
-    return lambda shop: PeyClient(SecretStr("test-key-not-real"), base_url="https://pey.test", stage="dev",
-                                  max_live_amount=Decimal(max_live), allowed_phones={allowed})  # fmt: skip
+    return lambda shop, payer=None: PeyClient(SecretStr("test-key-not-real"), base_url="https://pey.test",
+                                              stage="dev", max_live_amount=Decimal(max_live),
+                                              allowed_phones={allowed})  # fmt: skip
 
 
-def _no_key(shop: Any) -> Any:
+def _no_key(shop: Any, payer: Any = None) -> Any:
     from ar2p_checkout.shops import ShopNotFound
 
     raise ShopNotFound(shop.shop)

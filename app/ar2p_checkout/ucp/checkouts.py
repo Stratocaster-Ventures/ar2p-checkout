@@ -540,6 +540,7 @@ def _complete(ctx: Ctx, item: dict[str, Any], charge: Charge | None, body: dict[
             dataclasses.replace(shop, auto_send=True),
             dataclasses.replace(order, phones=(phone,)),
             charge.charge_id,
+            rate_limit=ctx.tier != "open",  # tier 0 counted this attempt in _tier0_limits
         )
     except (payment.RetryLater, ChargeError) as e:
         logger.warning(
