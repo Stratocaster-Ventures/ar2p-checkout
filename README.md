@@ -31,8 +31,9 @@ extra on top of the same checkout.
 3. Pick **Pagar con CoDi (pey)**, enter a phone and place the order. The order is created **pending**, as in
    production.
 4. On this demo stack, pey is live (real money) and the app sends CoDi requests **only to the team's test phone**, so
-   your order stays pending and nothing is charged. The approved run (order #1013, paid in the bank app and marked
-   paid by a signed pey webhook) is in the demo video and in the `ar2p` repo's `docs/live-runs.md`.
+   your order stays pending and nothing is charged. The approved run (order #1021 on Dec 14: paid in the bank app,
+   marked paid by a signed pey webhook, and the Thank-you page switched to "Pagado" live) is in the demo video and in
+   the `ar2p` repo's `docs/live-runs.md`, with #1018 (storefront) and #1022 (an AI agent over UCP).
 
 What a merchant sees instead: the five-step admin page below, the $0.01 self-test, and orders that mark themselves
 **Paid**.
