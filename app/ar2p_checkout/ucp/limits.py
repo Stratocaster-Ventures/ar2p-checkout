@@ -10,10 +10,13 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+import boto3
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 
@@ -33,6 +36,9 @@ CHECKOUT_TOTAL = Limit("checkout", 3, 0)  # 3 pushes per checkout, ever (the ses
 LIFETIME = 7 * 86_400
 IP_CREATES = Limit("ipcreate", 20, 600)
 PROFILE_HOUR = Limit("profile", 60, 3_600)
+# Open payers (ADR 015, demo stack only): storefront pushes to any phone, on top of PHONE_10M.
+OPEN_PHONE_DAY = Limit("openphoneday", 5, 86_400)
+OPEN_SHOP_DAY = Limit("openshopday", 200, 86_400)
 
 
 class LimitUnavailable(Exception):
@@ -65,3 +71,18 @@ class Limiter:
         except BotoCoreError as e:
             raise LimitUnavailable(type(e).__name__) from e
         return True
+
+
+def from_env() -> Limiter | None:
+    """The counters from `RATE_LIMITS_TABLE`. The pepper is derived from the app's client secret
+    (domain-separated), so counter keys can't be reversed to phones without it. None when unconfigured: the
+    caller refuses (fail closed). A Secrets Manager error raises."""
+    table = os.environ.get("RATE_LIMITS_TABLE")
+    if not table:
+        return None
+    config = Config(connect_timeout=2, read_timeout=5, retries={"max_attempts": 3, "mode": "standard"})
+    secret = boto3.client("secretsmanager", config=config).get_secret_value(
+        SecretId=os.environ["SHOPIFY_CLIENT_SECRET_NAME"]
+    )["SecretString"]
+    pepper = hmac.new(str(secret).encode(), b"ar2p-checkout/rate-limits/v1", hashlib.sha256).digest()
+    return Limiter(boto3.resource("dynamodb", config=config).Table(table), pepper)

@@ -25,8 +25,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import hashlib
-import hmac
 import ipaddress
 import json
 import os
@@ -96,16 +94,8 @@ def platform() -> Platform | None:
 
 @cache
 def limiter() -> limits.Limiter | None:
-    """Tier-0 counters. The pepper is derived from the app's client secret (domain-separated), so counter keys
-    can't be reversed to phones without it. None (unconfigured) refuses every tier-0 request (fail closed)."""
-    table = os.environ.get("RATE_LIMITS_TABLE")
-    if not table:
-        return None
-    secret = boto3.client("secretsmanager", config=_AWS_CONFIG).get_secret_value(
-        SecretId=os.environ["SHOPIFY_CLIENT_SECRET_NAME"]
-    )["SecretString"]
-    pepper = hmac.new(str(secret).encode(), b"ar2p-checkout/rate-limits/v1", hashlib.sha256).digest()
-    return limits.Limiter(boto3.resource("dynamodb", config=_AWS_CONFIG).Table(table), pepper)
+    """Tier-0 counters (`limits.from_env`). None (unconfigured) refuses every tier-0 request (fail closed)."""
+    return limits.from_env()
 
 
 @cache
