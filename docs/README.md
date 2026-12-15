@@ -5,6 +5,7 @@ Keeping them current is part of every PR: `.claude/rules/docs.md`.
 
 | If you want to… | Read |
 |-----------------|------|
+| Take the app over (architecture, deploy from zero, alarms, cost, §15) | [../HANDOVER.md](../HANDOVER.md) |
 | Understand the app in 10 minutes | [architecture.md](architecture.md) §1–§5, then [user-stories.md](user-stories.md) |
 | Know what's built and what's planned | the **Status** row of each doc in [features/](features/) |
 | Change the Charge states or settlement | [features/charge-state-machine.md](features/charge-state-machine.md), [architecture.md §5](architecture.md#5-charge-state-machine), [ADR 005](adr/005-uncertain-push-needs-attention.md) |
