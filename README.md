@@ -19,16 +19,28 @@
 - **#1013** (12 dic 2026): un agente con reglas de gasto AR2P (servidor MCP) compró en el chat; el comprador aprobó en
   su banco. Luego el tope de la prueba en vivo rechazó un artículo de $159 sin enviar cobro.
 
-### Pruébalo en 3 pasos
+### Inicio rápido del jurado (menos de 3 minutos)
 
+Necesitas un celular con una app bancaria mexicana que tenga CoDi activado.
+
+**En la tienda**
 1. Abre la tienda demo https://ar2p-demo-mx.myshopify.com (la contraseña está en las instrucciones de prueba de la
    entrega) y compra **Prueba CoDi · un centavo** ($0.01 MXN).
 2. En el checkout elige **Pagar con CoDi (pey)** y escribe tu celular a 10 dígitos.
-3. Aprueba la solicitud de $0.01 en la app de tu banco. La página cambia sola a **Pagado** y el pedido queda pagado en
-   Shopify.
+3. Aprueba la solicitud de $0.01 en la app de tu banco. La página cambia sola de "Esperando aprobación" a **Pagado** y
+   el pedido queda pagado en Shopify.
 
-Límites de la demo: $0.01 por cobro; 3 cobros cada 10 minutos y 5 al día por celular; 200 al día en la tienda. El
-centavo va a la cuenta de prueba de la tienda y no se devuelve.
+**Con un agente de IA, sin instalar nada (opcional)**
+1. Con la contraseña ya puesta, abre https://ar2p-demo-mx.myshopify.com/agents.md y copia la sección "Pagar con CoDi
+   (AR2P)".
+2. Pégala a un asistente que pueda hacer llamadas HTTP y pídele que compre la Prueba CoDi siguiendo esas
+   instrucciones, con tu celular, y que consulte el checkout hasta que diga `completed`.
+3. Aprueba en tu banco. El asistente confirma el pedido pagado (como el pedido #1022).
+
+**Límites y qué verás si los alcanzas.** $0.01 por cobro; 3 solicitudes cada 10 minutos por celular; en la tienda, 5
+al día por celular y 200 al día en total ([ADR 015](docs/adr/015-open-payers-on-the-demo-stack.md)). En la tienda, una
+compra sobre el límite muestra "No se pudo cobrar" y no llega solicitud; un agente recibe "Demasiadas solicitudes de
+cobro CoDi para este celular; intenta más tarde." El centavo va a la cuenta de prueba de la tienda y no se devuelve.
 
 ## About
 
@@ -51,21 +63,12 @@ merchant's own account. The app never holds or routes anyone's money.
 **AI agents can buy from you too.** The app makes the store payable by AI shopping agents through the open AR2P
 protocol: the agent builds the order, and the shopper approves the same CoDi request in their bank app.
 
-## For judges: try it in 3 minutes
+## For judges
 
 The CoDi checkout works on its own: no AI agent, MCP server or extra setup is needed to sell with it. Agents are an
-extra on top of the same checkout.
-
-1. Open the demo store **ar2p-demo-mx.myshopify.com** (storefront password in the submission).
-2. Add **Prueba CoDi · un centavo** ($0.01 MXN, no shipping) and go to checkout.
-3. Pick **Pagar con CoDi (pey)**, enter a phone and place the order. The order is created **pending**, as in
-   production.
-4. On this demo stack, pey is live (real money, capped at $0.01) and anyone can pay from **their own phone**: the CoDi
-   request arrives on the phone you entered, you approve $0.01 in your bank app, and the order is marked **Paid**
-   automatically. Limits: 3 requests per phone per 10 minutes, 5 per day per phone and 200 per day per store
-   ([ADR 015](docs/adr/015-open-payers-on-the-demo-stack.md)). Earlier approved runs (#1021 with the Thank-you page
-   switching to "Pagado" live, #1022 an AI agent over UCP, #1013 an agent with AR2P spending rules, #1018 storefront)
-   are in the demo video and in the `ar2p` repo's `docs/live-runs.md`.
+extra on top of the same checkout. Follow **Inicio rápido del jurado** above: buy the $0.01 product, pick **Pagar con
+CoDi (pey)**, approve in your bank app, and the order turns **Paid**. pey is live on this demo stack (real money,
+capped at $0.01), anyone can pay from their own phone, and the limits are in [ADR 015](docs/adr/015-open-payers-on-the-demo-stack.md).
 
 What a merchant sees instead: the five-step admin page below, the $0.01 self-test, and orders that mark themselves
 **Paid**.
