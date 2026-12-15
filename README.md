@@ -2,6 +2,36 @@
 
 [![CI](https://github.com/JoseCToscano/ar2p-checkout/actions/workflows/ci.yml/badge.svg)](https://github.com/JoseCToscano/ar2p-checkout/actions/workflows/ci.yml)
 
+**Cualquier tienda Shopify en México cobra con CoDi, y el pedido se marca pagado solo.**<br>
+*Any Shopify store in Mexico gets paid with CoDi, and the order marks itself paid.*
+
+![El pedido #1021 pasa de "Esperando aprobación" a "Pagado"](docs/img/pagado-1021.gif)<br>
+<sub>Grabación real · pedido #1021 · $0.01 · 14 dic 2026</sub>
+
+[Sitio](https://app.ar2p.dev) · [Video (2:53)](https://ar2p.dev/media/ar2p-demo-v6-720.mp4) · [Registro de pagos reales](https://github.com/JoseCToscano/ar2p/blob/main/docs/live-runs.md)
+
+### Pagos reales ($0.01 MXN, dinero real)
+
+- **#1021** (14 dic 2026): compra normal en la tienda; la página de agradecimiento cambió sola de "Esperando
+  aprobación" a "Pagado" y Shopify marcó el pedido pagado.
+- **#1022** (14 dic 2026): un agente de IA con UCP, sin nada de AR2P instalado, creó y completó el checkout; el
+  comprador aprobó en su banco.
+- **#1013** (12 dic 2026): un agente con reglas de gasto AR2P (servidor MCP) compró en el chat; el comprador aprobó en
+  su banco. Luego el tope de la prueba en vivo rechazó un artículo de $159 sin enviar cobro.
+
+### Pruébalo en 3 pasos
+
+1. Abre la tienda demo https://ar2p-demo-mx.myshopify.com (la contraseña está en las instrucciones de prueba de la
+   entrega) y compra **Prueba CoDi · un centavo** ($0.01 MXN).
+2. En el checkout elige **Pagar con CoDi (pey)** y escribe tu celular a 10 dígitos.
+3. Aprueba la solicitud de $0.01 en la app de tu banco. La página cambia sola a **Pagado** y el pedido queda pagado en
+   Shopify.
+
+Límites de la demo: $0.01 por cobro; 3 cobros cada 10 minutos y 5 al día por celular; 200 al día en la tienda. El
+centavo va a la cuenta de prueba de la tienda y no se devuelve.
+
+## About
+
 **Get paid by CoDi in your Shopify store, and have orders mark themselves paid.**
 
 Many Mexican shoppers pay by bank transfer, through SPEI or CoDi. Today, a store that accepts transfers has to check
@@ -32,9 +62,10 @@ extra on top of the same checkout.
    production.
 4. On this demo stack, pey is live (real money, capped at $0.01) and anyone can pay from **their own phone**: the CoDi
    request arrives on the phone you entered, you approve $0.01 in your bank app, and the order is marked **Paid**
-   automatically. Limits: 3 requests per phone per 10 minutes and 5 per day ([ADR 015](docs/adr/015-open-payers-on-the-demo-stack.md)).
-   Earlier approved runs (#1018 storefront, #1021 with the Thank-you page switching to "Pagado" live, #1022 an AI agent
-   over UCP) are in the demo video and in the `ar2p` repo's `docs/live-runs.md`.
+   automatically. Limits: 3 requests per phone per 10 minutes, 5 per day per phone and 200 per day per store
+   ([ADR 015](docs/adr/015-open-payers-on-the-demo-stack.md)). Earlier approved runs (#1021 with the Thank-you page
+   switching to "Pagado" live, #1022 an AI agent over UCP, #1013 an agent with AR2P spending rules, #1018 storefront)
+   are in the demo video and in the `ar2p` repo's `docs/live-runs.md`.
 
 What a merchant sees instead: the five-step admin page below, the $0.01 self-test, and orders that mark themselves
 **Paid**.
