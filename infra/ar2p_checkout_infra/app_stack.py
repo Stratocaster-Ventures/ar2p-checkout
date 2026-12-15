@@ -36,8 +36,14 @@ def pey_live_env(node: Any, stage: str) -> dict[str, str]:
 
     The Pey client may then target the live API, and its non-prod guards stay (0.01 MXN cap, only
     `CODI_TEST_PHONE` may be charged). `{}` otherwise; prod never needs it (it is live by stage).
-    `codiTestPhone` is passed at deploy time and never committed."""
-    if stage == "prod" or str(node.try_get_context("peyLive")).lower() != "true":
+    `codiTestPhone` is passed at deploy time and never committed.
+
+    `-c openPayers=true` (ADR 015, demo only) adds `OPEN_PAYERS=1`: any payer phone, still 0.01 MXN, with
+    the open-payer rate limits. Only on such a stack: anywhere else (prod, no peyLive) it fails synth."""
+    live = stage != "prod" and str(node.try_get_context("peyLive")).lower() == "true"
+    if str(node.try_get_context("openPayers")).lower() == "true" and not live:
+        raise ValueError("openPayers=true needs a non-prod stack with -c peyLive=true (ADR 015)")
+    if not live:
         return {}
     phone = str(node.try_get_context("codiTestPhone") or "")
     if not re.fullmatch(r"\d{10}", phone):
@@ -46,7 +52,10 @@ def pey_live_env(node: Any, stage: str) -> dict[str, str]:
         )
     if node.try_get_context("pey_base_url"):
         raise ValueError("peyLive=true and pey_base_url are exclusive: live Pey or a Pey double, not both")
-    return {"PEY_LIVE": "1", "CODI_TEST_PHONE": phone}
+    env = {"PEY_LIVE": "1", "CODI_TEST_PHONE": phone}
+    if str(node.try_get_context("openPayers")).lower() == "true":
+        env["OPEN_PAYERS"] = "1"
+    return env
 
 
 def pey_double_env(node: Any, stage: str) -> dict[str, str]:
@@ -533,6 +542,8 @@ class CheckoutAppStack(cdk.Stack):
             worker_env["PEY_MAX_LIVE_AMOUNT"] = "0.01"
         worker_env |= pey_live_env(self.node, stage)  # opt-in live Pey outside prod (ADR 010)
         worker_env |= pey_double_env(self.node, stage)  # the simulator behind a tunnel (ADR 011)
+        if open_payers := "OPEN_PAYERS" in worker_env:  # open-payer counters (ADR 015)
+            worker_env["RATE_LIMITS_TABLE"] = self.rate_limits.table_name
         worker_fn = lambda_.Function(
             self,
             "Worker",
@@ -566,6 +577,8 @@ class CheckoutAppStack(cdk.Stack):
         # Compliance only: find a shop's checkouts (GSI byShop), strip PII (UpdateItem), delete (shop/redact).
         self.checkouts.grant(worker_fn, "dynamodb:Query", "dynamodb:UpdateItem", "dynamodb:DeleteItem")
         client_secret.grant_read(worker_fn)  # the refresh grant is signed with the app's client secret
+        if open_payers:  # the pepper comes from client_secret (read above)
+            self.rate_limits.grant(worker_fn, "dynamodb:UpdateItem")  # ADD n, conditional: all limits.py does
 
         pey_fn = lambda_.Function(
             self,

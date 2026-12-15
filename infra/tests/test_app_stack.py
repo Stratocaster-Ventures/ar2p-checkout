@@ -514,6 +514,59 @@ def test_pey_live_without_a_test_phone_or_with_a_double_fails_synth(context: dic
         synth("dev", **context)
 
 
+# --- ADR 015: open payers, demo stack only ---
+
+PUSH_FUNCTIONS = (*PEY_FUNCTIONS, "ar2p_checkout.ucp.api.handler")
+
+
+def _actions_on_limits(template: Template, role_prefix: str) -> set[str]:
+    role = _role_logical_id(template, role_prefix)
+    limits_table = next(lid for lid in template.find_resources("AWS::DynamoDB::GlobalTable")
+                        if lid.startswith("RateLimits"))  # fmt: skip
+    return {
+        a
+        for p in template.find_resources("AWS::IAM::Policy").values()
+        if {"Ref": role} in p["Properties"]["Roles"]
+        for s in p["Properties"]["PolicyDocument"]["Statement"]
+        if limits_table in json.dumps(s["Resource"])
+        for a in _as_list(s["Action"])
+    }
+
+
+def test_open_payers_on_a_live_dev_stack_reaches_every_pushing_lambda() -> None:
+    template = synth("dev", peyLive="true", codiTestPhone="0000000000", openPayers="true")
+    envs = _envs(template)
+    for handler, env in envs.items():
+        assert (env.get("OPEN_PAYERS") == "1") == (handler in PUSH_FUNCTIONS), handler
+    for handler in PUSH_FUNCTIONS:
+        assert envs[handler]["PEY_MAX_LIVE_AMOUNT"] == "0.01"  # the money cap is untouched
+    assert "RATE_LIMITS_TABLE" in envs["ar2p_checkout.worker.handler"]
+    assert _actions_on_limits(template, "WorkerServiceRole") == {"dynamodb:UpdateItem"}
+
+
+def test_open_payers_off_by_default(dev: Template) -> None:
+    live = synth("dev", peyLive="true", codiTestPhone="0000000000")
+    for template in (dev, live):
+        for env in _envs(template).values():
+            assert "OPEN_PAYERS" not in env
+        assert "RATE_LIMITS_TABLE" not in _envs(template)["ar2p_checkout.worker.handler"]
+        assert _actions_on_limits(template, "WorkerServiceRole") == set()
+
+
+@pytest.mark.parametrize(
+    ("stage", "context"),
+    [
+        ("dev", {}),  # no peyLive
+        ("dev", {"pey_base_url": "https://sim.example.test"}),  # a double, not live Pey
+        ("prod", {}),
+        ("prod", {"peyLive": "true", "codiTestPhone": "0000000000"}),  # prod never, even with peyLive
+    ],
+)
+def test_open_payers_without_a_live_non_prod_stack_fails_synth(stage: str, context: dict[str, str]) -> None:
+    with pytest.raises(ValueError, match="openPayers"):
+        synth(stage, openPayers="true", **context)
+
+
 def test_a_pey_double_on_dev_gets_only_the_simulator_phone(prod: Template) -> None:
     envs = _envs(synth("dev", pey_base_url="https://sim.example.test"))
     for handler in (*PEY_FUNCTIONS, "ar2p_checkout.ucp.api.handler"):
