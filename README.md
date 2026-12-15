@@ -8,7 +8,7 @@
 ![El pedido #1021 pasa de "Esperando aprobación" a "Pagado"](docs/img/pagado-1021.gif)<br>
 <sub>Grabación real · pedido #1021 · $0.01 · 14 dic 2026</sub>
 
-[Sitio](https://app.ar2p.dev) · [Video (2:53)](https://ar2p.dev/media/ar2p-demo-v6-720.mp4) · [Registro de pagos reales](https://github.com/JoseCToscano/ar2p/blob/main/docs/live-runs.md)
+[Sitio](https://app.ar2p.dev) · [Video (2:53)](https://ar2p.dev/media/ar2p-demo-v6-720.mp4) · [Registro de pagos reales](https://github.com/JoseCToscano/ar2p/blob/main/docs/live-runs.md) · [Handover para pey (cómo operarla mañana)](HANDOVER.md)
 
 ### Pagos reales ($0.01 MXN, dinero real)
 
