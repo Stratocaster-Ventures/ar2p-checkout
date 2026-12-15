@@ -226,8 +226,8 @@ Planned, not built yet (each feature doc's **Status** row is the source of truth
 git clone https://github.com/JoseCToscano/ar2p ../ar2p   # the Pey client, webhooks and simulator live there
 make ar2p-link AR2P=../ar2p   # symlinks vendor/ar2p and syncs the `ar2p` dependency group
 make install   # needs uv, lefthook, gitleaks, Node 22 (for the CDK CLI), Docker
+make up        # DynamoDB Local + Pey API mock (never the live Pey API); before check, or its DynamoDB Local tests skip
 make check     # lint, types, tests, cdk synth (the gate before every PR)
-make up        # DynamoDB Local + Pey API mock (never the live Pey API)
 ```
 
 `make ar2p-link` is required for `make check`: `cdk synth` bundles the `ar2p` library into the Lambda code and
