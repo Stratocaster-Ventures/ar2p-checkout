@@ -13,3 +13,7 @@ node_modules/
 .env.*
 !.env.example
 /vendor/
+
+# your own app instance (scripts/app_toml.sh); the template stays tracked
+shopify.app.*.toml
+!shopify.app.example.toml

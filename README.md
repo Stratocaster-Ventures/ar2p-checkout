@@ -243,15 +243,41 @@ UI extension.
 
 ## Run your own
 
-To deploy it to your own AWS account and Shopify app: [docs/reference/self-host.md](docs/reference/self-host.md).
-In short: create the app in the Shopify Dev Dashboard, put its client secret in Secrets Manager, then
+To try it on your own test store, run your own copy: the backend checks every Shopify request against its own app's
+client secret, so another app can't use ours. You need an AWS account (CDK bootstrapped), a Shopify Partner account
+with a dev store, your own pey API key, Shopify CLI (`npm install -g @shopify/cli@latest`), `uv`, Node 22 and the
+`ar2p` repo next to this one. Full guide: [docs/reference/self-host.md](docs/reference/self-host.md).
 
 ```sh
+git clone https://github.com/JoseCToscano/ar2p && git clone https://github.com/JoseCToscano/ar2p-checkout
+cd ar2p-checkout && make ar2p-link AR2P=../ar2p && make install
+
+# 1. Create your app in the Dev Dashboard (choose "Create a new app"); note its client id
+shopify app config link --config mine
+
+# 2. Store its client secret (Dev Dashboard → your app → Settings) before the first deploy
+read -rs SHOPIFY_CLIENT_SECRET   # paste, Enter
+printf %s "$SHOPIFY_CLIENT_SECRET" | aws secretsmanager create-secret \
+  --name /dev/ar2p-checkout/shopify-client-secret --secret-string file:///dev/stdin
+unset SHOPIFY_CLIENT_SECRET
+
+# 3. Deploy the backend to your AWS account
 AR2P=../ar2p scripts/deploy_clean.sh dev -c shopifyClientId=<client_id>
+
+# 4. Write shopify.app.mine.toml from the stack outputs (and point the Thank-you block at your API)
+scripts/app_toml.sh dev mine <client_id>
+
+# 5. Push the app config and the Thank-you block
+shopify app config validate --config mine
+shopify app deploy --config mine --allow-updates
 ```
 
-and point `shopify.app.toml` at the stack outputs (`shopify app deploy`). The agent path also needs a deployed
-`ar2p` platform (`-c ucp_platform_profile=… -c ucp_platform_issuer=… -c ucp_platform_jwks=…`).
+Then install it on your dev store (Dev Dashboard → Distribution → custom install link) and follow
+[For merchants](#for-merchants): create the "Pagar con CoDi (pey)" payment method, paste your pey key, send the $0.01
+test. In the Dev Dashboard, request protected customer data access (the app reads the order's phone) and network access
+for the Thank-you block. The agent path also needs a
+deployed `ar2p` platform (`-c ucp_platform_profile=… -c ucp_platform_issuer=… -c ucp_platform_jwks=…`). The template is
+[`shopify.app.example.toml`](shopify.app.example.toml); `shopify.app.toml` is the maintainer's dev instance.
 
 **Real money, no sandbox.** pey has no test environment. Outside prod the stack refuses live pey unless you pass
 `-c peyLive=true`, and then caps charges at 0.01 MXN (`PEY_MAX_LIVE_AMOUNT=0.01`) to one phone. Keep it that way
