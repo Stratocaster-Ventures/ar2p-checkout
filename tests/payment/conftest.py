@@ -155,7 +155,7 @@ def world() -> Iterator[World]:
         deps = payment.Deps(
             repo=repo,
             shops=ShopStore(ddb.Table(shops), plain_decrypt),
-            pey_for=lambda shop: pey,  # type: ignore[arg-type,return-value]
+            pey_for=lambda shop, payer=None: pey,  # type: ignore[arg-type,return-value]
             admin_for=lambda shop: admin,  # type: ignore[arg-type,return-value]
             schedule_expiry=scheduled.append,
             needs_attention=attention.append,

@@ -131,6 +131,17 @@ def test_agent_profile_search_create_complete_push_webhook_paid(
     assert hosts == {"some-agent.test" if headers else "anonymous"}
 
 
+def test_open_payers_do_not_count_a_tier_0_push_twice(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR 015: with open payers on, `push_charge` would count PHONE_10M again; tier 0 already did."""
+    monkeypatch.setenv("STAGE", "dev")
+    monkeypatch.setenv("OPEN_PAYERS", "1")
+    world.ctx.deps.limiter = world.limiter
+    open_shop(world)
+    out = anon(world, api.COMPLETE, phone_only(), new_checkout(world)["id"])[1]
+    assert out["status"] == "complete_in_progress" and len(world.pey.pushes) == 1
+    assert counter(world, limits.PHONE_10M, PHONE) == 1 and counter(world, limits.OPEN_PHONE_DAY, PHONE) == 0
+
+
 def test_without_the_shop_flag_strangers_still_get_403(world: World) -> None:
     for headers in (None, STRANGER):
         status, body = call(world, api.CREATE, checkout_body((world.mug, 1)), headers=headers)

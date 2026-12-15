@@ -190,7 +190,7 @@ def make_world() -> Iterator[World]:
         deps = payment.Deps(
             repo=repo,
             shops=store,
-            pey_for=lambda shop: pey,  # type: ignore[arg-type,return-value]
+            pey_for=lambda shop, payer=None: pey,  # type: ignore[arg-type,return-value]
             admin_for=lambda shop: shopify.admin(),
             schedule_expiry=scheduled.append,
             needs_attention=lambda c: None,

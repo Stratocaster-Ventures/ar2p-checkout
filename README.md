@@ -30,10 +30,11 @@ extra on top of the same checkout.
 2. Add **Prueba CoDi · un centavo** ($0.01 MXN, no shipping) and go to checkout.
 3. Pick **Pagar con CoDi (pey)**, enter a phone and place the order. The order is created **pending**, as in
    production.
-4. On this demo stack, pey is live (real money) and the app sends CoDi requests **only to the team's test phone**, so
-   your order stays pending and nothing is charged. The approved run (order #1021 on Dec 14: paid in the bank app,
-   marked paid by a signed pey webhook, and the Thank-you page switched to "Pagado" live) is in the demo video and in
-   the `ar2p` repo's `docs/live-runs.md`, with #1018 (storefront) and #1022 (an AI agent over UCP).
+4. On this demo stack, pey is live (real money, capped at $0.01) and anyone can pay from **their own phone**: the CoDi
+   request arrives on the phone you entered, you approve $0.01 in your bank app, and the order is marked **Paid**
+   automatically. Limits: 3 requests per phone per 10 minutes and 5 per day ([ADR 015](docs/adr/015-open-payers-on-the-demo-stack.md)).
+   Earlier approved runs (#1018 storefront, #1021 with the Thank-you page switching to "Pagado" live, #1022 an AI agent
+   over UCP) are in the demo video and in the `ar2p` repo's `docs/live-runs.md`.
 
 What a merchant sees instead: the five-step admin page below, the $0.01 self-test, and orders that mark themselves
 **Paid**.

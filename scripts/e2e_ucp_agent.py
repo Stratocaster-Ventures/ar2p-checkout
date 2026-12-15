@@ -281,7 +281,7 @@ def main() -> int:
         repo=ChargeRepository(names["Charges"], names["Shops"], dynamodb=ddb),
         shops=shops,
         # Simulator only: the money cap is raised because no money can move; the phone allowlist stays on.
-        pey_for=lambda s: PeyClient(
+        pey_for=lambda s, payer=None: PeyClient(
             s.secret("peyApiKey"),
             base_url=sim_url,
             stage="dev",

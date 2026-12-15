@@ -180,7 +180,7 @@ def test_sweep_failures_are_counted_not_retried(
     w = handler_world
     worker.handler({"Records": [_record(_order_job())]}, CTX)
     w.clock.advance(seconds=391)
-    w.deps.pey_for = lambda shop: (_ for _ in ()).throw(RuntimeError("Pey down"))  # type: ignore[assignment]
+    w.deps.pey_for = lambda shop, payer=None: (_ for _ in ()).throw(RuntimeError("Pey down"))  # type: ignore[assignment]
     assert worker.handler({"Records": [_record({"type": "SWEEP"})]}, CTX) == {"batchItemFailures": []}
     emf = [json.loads(line) for line in capsys.readouterr().out.splitlines() if '"_aws"' in line]
     assert emf[-1]["SweepFailures"] == [1.0]
@@ -271,7 +271,7 @@ def test_shop_uninstalled_mid_flight_ends_quietly(handler_world: World) -> None:
     requested = w.charge()
     assert requested.state is State.REQUESTED
     _uninstall(w)
-    w.deps.pey_for = lambda shop: pytest.fail("no Pey call without a key")  # type: ignore[assignment]
+    w.deps.pey_for = lambda shop, payer=None: pytest.fail("no Pey call without a key")  # type: ignore[assignment]
     w.deps.admin_for = lambda shop: pytest.fail("no Admin call without a token")  # type: ignore[assignment]
 
     w.clock.advance(seconds=391)

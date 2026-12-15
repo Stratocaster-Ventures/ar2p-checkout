@@ -28,6 +28,7 @@ from ar2p_checkout.charges import Charge, ChargeRepository
 from ar2p_checkout.charges.fsm import EXPIRY_GRACE
 from ar2p_checkout.shopify_admin import ShopifyAdmin
 from ar2p_checkout.shops import Shop, ShopStore
+from ar2p_checkout.ucp import limits
 
 logger = Logger(service="worker")
 # Namespace from POWERTOOLS_METRICS_NAMESPACE = AR2PCheckout/{stage}. The `service` dimension is pinned:
@@ -37,19 +38,21 @@ SIM_KEY = "sim-key-not-real"  # what a Pey double (ADR 011) gets instead of the 
 _AWS_CONFIG = Config(connect_timeout=2, read_timeout=5, retries={"max_attempts": 3, "mode": "standard"})
 
 
-def pey_client(shop: Shop) -> PeyClient:
+def pey_client(shop: Shop, payer: str | None = None) -> PeyClient:
     """The shop's own key (ADR 002). Live in prod, or outside prod only by explicit opt-in (`PEY_LIVE=1`,
-    ADR 010, 0.01 MXN). A Pey double (ADR 011) gets a fake key. Outside prod, only `CODI_TEST_PHONE` pays."""
+    ADR 010, 0.01 MXN). A Pey double (ADR 011) gets a fake key. Outside prod, only `CODI_TEST_PHONE` pays,
+    unless open payers is on (ADR 015): then only `payer`, the phone this client is built to charge."""
     stage = os.environ["STAGE"]
     test_phone = os.environ.get("CODI_TEST_PHONE")
     double = stage != "prod" and "PEY_BASE_URL" in os.environ
+    allowed = {payer} if payer and payment.open_payers() else ({test_phone} if test_phone else None)
     return PeyClient(
         sim_key() if double else shop.secret("peyApiKey"),  # a Pey double never sees the real key
         base_url=os.environ.get("PEY_BASE_URL", LIVE_BASE_URL),
         live=pey_setup.pey_live(),
         stage=stage,
         max_live_amount=Decimal(os.environ.get("PEY_MAX_LIVE_AMOUNT", "0.01")),
-        allowed_phones={test_phone} if test_phone and stage != "prod" else None,
+        allowed_phones=allowed if stage != "prod" else None,
     )
 
 
@@ -110,6 +113,18 @@ def _needs_attention(charge: Charge) -> None:
     )  # fmt: skip
 
 
+def _open_payer_limiter() -> limits.Limiter | None:
+    if not payment.open_payers():
+        return None
+    try:
+        return limits.from_env()
+    except Exception:
+        # shortcut: a failed secret read leaves this container without counters (every open-payer push is
+        # refused, fail closed) until Lambda recycles it; retry per job if the demo stack ever sees it.
+        logger.exception("Open-payer limiter unavailable", extra={"event": "charge.limit_unavailable"})
+        return None
+
+
 @cache
 def deps() -> payment.Deps:
     ddb = boto3.resource("dynamodb", config=_AWS_CONFIG)
@@ -121,6 +136,7 @@ def deps() -> payment.Deps:
         schedule_expiry=_schedule_expiry,
         needs_attention=_needs_attention,
         now=lambda: datetime.now(UTC),
+        limiter=_open_payer_limiter(),
     )
 
 

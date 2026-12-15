@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Protocol
 
 from aws_lambda_powertools import Logger
 
@@ -34,6 +34,7 @@ from ar2p_checkout.charges.repository import PushClaim
 from ar2p_checkout.shop_tokens import ShopNotActiveError
 from ar2p_checkout.shopify_admin import Order, ShopifyAdmin
 from ar2p_checkout.shops import Shop, ShopNotFound, ShopStore
+from ar2p_checkout.ucp import limits
 
 logger = Logger(service="worker", child=True)
 
@@ -54,13 +55,43 @@ def self_test_blocks(shop: Shop, centavos: int) -> bool:
     return prod and not shop.self_test_passed and centavos > SELF_TEST_FREE_CENTAVOS
 
 
+def open_payers() -> bool:
+    """`-c openPayers=true` on a non-prod live-Pey stack (ADR 015): any payer phone, still 0.01 MXN."""
+    return os.environ.get("OPEN_PAYERS") == "1" and os.environ.get("STAGE") != "prod"
+
+
+# Open payers, storefront path (ADR 015). Narrowest first: a refused phone doesn't spend the shop's budget.
+# PHONE_10M is the tier-0 counter too, so a phone gets 3 pushes per 10 min across both paths.
+_OPEN_PAYER_LIMITS = (
+    (limits.PHONE_10M, "phone"),
+    (limits.OPEN_PHONE_DAY, "phone"),
+    (limits.OPEN_SHOP_DAY, "shop"),
+)
+
+
+def _open_payer_refusal(deps: Deps, shop: Shop, phone: str) -> str | None:
+    """Count this push against the open-payer limits: `rate_limited`, `limit_unavailable` or None (go)."""
+    if deps.limiter is None:
+        return "limit_unavailable"  # fail closed
+    subjects = {"phone": phone, "shop": shop.shop}
+    now = deps.now()
+    try:
+        for lim, subject in _OPEN_PAYER_LIMITS:
+            if not deps.limiter.hit(lim, subjects[subject], now):
+                return "rate_limited"
+    except limits.LimitUnavailable:
+        return "limit_unavailable"
+    return None
+
+
 def guard_refuses(deps: Deps, shop: Shop, centavos: int, phone: str) -> str | None:
     """Why the shop's own client would refuse this push (`pey_not_configured`, `guard_refused`), or None.
 
     The agent path asks before it turns a draft into an order, so a refused push leaves no unpaid order
     behind (readiness F2). The client's own guards run: the cap and allowlist never get a second copy."""
+    phone = normalize_phone(phone)
     try:
-        pey = deps.pey_for(shop)
+        pey = deps.pey_for(shop, payer=phone)
     except ShopNotFound:
         return "pey_not_configured"
     except PeyGuardError:
@@ -68,7 +99,7 @@ def guard_refuses(deps: Deps, shop: Shop, centavos: int, phone: str) -> str | No
     try:
         # shortcut: PeyClient's guards are private; switch when `ar2p` exposes a public dry-run check.
         pey._guard_amount(centavos)
-        pey._guard_phone(normalize_phone(phone))
+        pey._guard_phone(phone)
     except PeyGuardError:
         return "guard_refused"
     finally:
@@ -80,15 +111,22 @@ class RetryLater(Exception):
     """Not an error: the work can't happen yet (push in flight, lease held). The SQS message is retried."""
 
 
+class PeyFor(Protocol):
+    """The shop's client; `payer` is the phone it will charge (the allowlist under open payers, ADR 015)."""
+
+    def __call__(self, shop: Shop, payer: str | None = None) -> PeyClient: ...
+
+
 @dataclass
 class Deps:
     repo: ChargeRepository
     shops: ShopStore
-    pey_for: Callable[[Shop], PeyClient]
+    pey_for: PeyFor
     admin_for: Callable[[Shop], ShopifyAdmin]
     schedule_expiry: Callable[[Charge], None]  # one-time check at expires_at + 30 s; failures are tolerated
     needs_attention: Callable[[Charge], None]  # metric `ChargeNeedsAttention` + error log
     now: Callable[[], datetime]
+    limiter: limits.Limiter | None = None  # open-payer counters (ADR 015); None refuses under open payers
 
 
 def _log(charge: Charge, event: str, msg: str, level: str = "info", **extra: Any) -> None:
@@ -158,7 +196,9 @@ def start_charge(deps: Deps, shop_domain: str, order_id: str, payload_gateways: 
     push_charge(deps, shop, order, charge.charge_id)
 
 
-def push_charge(deps: Deps, shop: Shop, order: Order, charge_id: str) -> None:
+def push_charge(deps: Deps, shop: Shop, order: Order, charge_id: str, *, rate_limit: bool = True) -> None:
+    """Push the charge's CoDi request, at most once. `rate_limit=False`: the caller already counted this
+    attempt (tier 0, `ucp.checkouts`), so the open-payer limits don't count it twice."""
     charge = deps.repo.get(charge_id)
     if charge.state is not State.CREATED:
         return  # already pushed, failed or settled: a replay
@@ -179,10 +219,16 @@ def push_charge(deps: Deps, shop: Shop, order: Order, charge_id: str) -> None:
         failed = deps.repo.apply(charge_id, Event.PUSH_REJECTED, deps.now(), error=phone_error).charge
         _log(failed, "charge.failed", "No valid phone on the order", "warning", reason=phone_error)
         return
+    if rate_limit and open_payers() and (refusal := _open_payer_refusal(deps, shop, phone)):
+        # Before any client or push intent: a phone or shop over its open-payer budget gets no push.
+        failed = deps.repo.apply(charge_id, Event.PUSH_REJECTED, deps.now(), error=refusal).charge
+        _log(failed, "charge.failed", "Open-payer limit refused the push", "warning", reason=refusal,
+             phone=mask_phone(phone))  # fmt: skip
+        return
 
     # Build the client first: a config error (missing key, guard) must not leave a push intent behind.
     try:
-        pey = deps.pey_for(shop)
+        pey = deps.pey_for(shop, payer=phone)
     except ShopNotFound:
         # No Pey key saved yet (onboarding step 1). No retry fixes this order: FAILED, visibly. A key saved
         # later works for new orders; this charge stays FAILED (merchant-onboarding.md, edge cases).
