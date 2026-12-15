@@ -1,0 +1,26 @@
+# Template for your own instance of the app. Don't edit by hand: scripts/app_toml.sh fills it from your deployed
+# stack's outputs and writes shopify.app.<name>.toml. client_id is public; the client secret stays in Secrets Manager.
+client_id = "__CLIENT_ID__"
+name = "AR2P Checkout"
+application_url = "__API__/app"
+embedded = true
+
+[build]
+automatically_update_urls_on_dev = false
+
+[access_scopes]
+scopes = "read_orders,write_orders,read_customers,read_products,write_draft_orders,read_shipping,read_legal_policies,read_payment_terms,write_payment_terms"
+
+[auth]
+redirect_urls = ["__API__/auth/callback"]
+
+[webhooks]
+api_version = "2026-10"
+
+  [[webhooks.subscriptions]]
+  topics = ["orders/create", "orders/cancelled", "app/uninstalled"]
+  uri = "__API__/shopify/webhooks"
+
+  [[webhooks.subscriptions]]
+  compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
+  uri = "__API__/shopify/webhooks"

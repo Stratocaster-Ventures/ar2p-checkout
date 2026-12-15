@@ -59,16 +59,17 @@ Without `make ar2p-link`, `cdk synth` stops with "vendor/ar2p is missing" and th
    unset SHOPIFY_CLIENT_SECRET
    ```
 
-3. Deploy the stack (§5), then edit `shopify.app.toml`: your `client_id`, and the stack's API host in
-   `application_url` (the `AppHomeUrl` output), `[auth] redirect_urls` and the webhook `uri`s (the
-   `ShopifyWebhooksUrl` output). The repo's file is the maintainer's dev instance; the shape is in
-   [shopify.md §2](shopify.md#2-app-configuration).
-4. Set `API_URL` in `extensions/thank-you-codi/src/config.ts` to the `ExtApiUrl` output.
-5. Push config and extension: `shopify app config validate`, then `shopify app deploy --allow-updates`. Publishing the
+3. Deploy the stack (§5), then run `scripts/app_toml.sh <stage> <config-name> <client_id>`. It fills
+   [`shopify.app.example.toml`](../../shopify.app.example.toml) from the stack outputs (`AppHomeUrl` host for
+   `application_url`, `[auth] redirect_urls` and the webhook `uri`s) into `shopify.app.<config-name>.toml`, and sets
+   `API_URL` in `extensions/thank-you-codi/src/config.ts` to the `ExtApiUrl` output. The repo's `shopify.app.toml` is
+   the maintainer's dev instance; the shape is in [shopify.md §2](shopify.md#2-app-configuration).
+4. Push config and extension: `shopify app config validate --config <config-name>`, then
+   `shopify app deploy --config <config-name> --allow-updates`. Publishing the
    Thank-you block needs the network access request approved in the Dev Dashboard.
-6. Request protected customer data access (the app reads the order's phone) in the Dev Dashboard
+5. Request protected customer data access (the app reads the order's phone) in the Dev Dashboard
    ([shopify.md §2](shopify.md#2-app-configuration), Q-PCD).
-7. Install on your store: Dev Dashboard → Distribution → *Manage custom install link* → store domain → Generate.
+6. Install on your store: Dev Dashboard → Distribution → *Manage custom install link* → store domain → Generate.
    Custom distribution is one store per app ([shopify.md §9](shopify.md#9-distribution-pilots-ip-allowlist)).
    Then follow the merchant steps in the [README](../../README.md#for-merchants).
 
