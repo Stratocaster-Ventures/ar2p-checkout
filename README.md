@@ -8,7 +8,7 @@
 ![El pedido #1021 pasa de "Esperando aprobación" a "Pagado"](docs/img/pagado-1021.gif)<br>
 <sub>Grabación real · pedido #1021 · $0.01 · 14 dic 2026</sub>
 
-[Sitio](https://app.ar2p.dev) · [Video (2:53)](https://ar2p.dev/media/ar2p-demo-v6-720.mp4) · [Registro de pagos reales](https://github.com/JoseCToscano/ar2p/blob/main/docs/live-runs.md)
+[Sitio](https://app.ar2p.dev) · [Video (2:53)](https://ar2p.dev/media/ar2p-demo-v6-720.mp4) · [Registro de pagos reales](https://github.com/JoseCToscano/ar2p/blob/main/docs/live-runs.md) · [Handover para pey (cómo operarla mañana)](HANDOVER.md)
 
 ### Pagos reales ($0.01 MXN, dinero real)
 
@@ -18,6 +18,18 @@
   comprador aprobó en su banco.
 - **#1013** (12 dic 2026): un agente con reglas de gasto AR2P (servidor MCP) compró en el chat; el comprador aprobó en
   su banco. Luego el tope de la prueba en vivo rechazó un artículo de $159 sin enviar cobro.
+
+### Un ejemplo con números
+
+Una tienda con 100 ventas al mes y ticket promedio de $500 MXN (ejemplo ilustrativo) vende $50,000 al mes.
+
+| | Comisión |
+|---|---|
+| Con tarjeta, a 1.69 % – 2.15 % (Banxico, dic. 2025) | $845 – $1,075 al mes ($10,140 – $12,900 al año) |
+| Con CoDi vía pey | $0 de comisión por transacción de pey ([términos de la API](https://pey.mx/legal/terminos-api), cláusula 6.1) |
+
+Tu banco podría cobrar por recibir transferencias. Fuente de las tasas: Banxico, [Informe Anual sobre las
+Infraestructuras de los Mercados Financieros 2025](https://www.banxico.org.mx/publicaciones-y-prensa/informe-anual-sobre-las-infraestructuras-de-los-me/%7BDF8FE964-F97C-1B2D-777B-B026EF74C9CF%7D.pdf), p. 63.
 
 ### Inicio rápido del jurado (menos de 3 minutos)
 
