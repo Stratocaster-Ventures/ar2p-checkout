@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | shipped (PR #7, 2026-12-01): worker, Pey webhooks, expiry timer and sweeper, Shopify GraphQL calls. On top of webhook intake (PR #1), charge FSM (PR #3), tables (PR #4) and install/token refresh (PR #6). Not built yet: steps 3, 4's note/tag, 6, and resend. |
 | **Code** | `app/ar2p_checkout/{payment,worker,pey_webhooks,shops,shopify_admin}.py`; Admin tokens through `shop_tokens.access_token()` |
-| **Related** | [architecture.md §4.1, §5, §6](../architecture.md); [ADR 002](../adr/002-each-merchant-uses-its-own-pey-key.md), [005](../adr/005-uncertain-push-needs-attention.md), [007](../adr/007-ar2p-local-path-dependency.md), [008](../adr/008-push-intent-lease.md); US-10 to US-15, US-30; Q-SHOP-MANUAL, Q-SHOP-MARKPAID-TWICE, Q-PEY-PENDING, Q-PEY-RETRY, Q-PEY-EXPIRY, Q-PEY-WHID, C-PHONE, Q-STUCK-CREATED |
+| **Related** | [architecture.md §4.1, §5, §6](../architecture.md); [ADR 002](../adr/002-each-merchant-uses-its-own-pey-key.md), [005](../adr/005-uncertain-push-needs-attention.md), [007](../adr/007-ar2p-local-path-dependency.md), [008](../adr/008-push-intent-lease.md), [015](../adr/015-open-payers-on-the-demo-stack.md); US-10 to US-15, US-30; Q-SHOP-MANUAL, Q-SHOP-MARKPAID-TWICE, Q-PEY-PENDING, Q-PEY-RETRY, Q-PEY-EXPIRY, Q-PEY-WHID, C-PHONE, Q-STUCK-CREATED |
 
 Order → CoDi push → paid → order marked paid, with no human in the loop. Merchant setup (manual method, phone
 required, Thank-you block) is in [reference/shopify.md §4](../reference/shopify.md#4-the-manual-payment-method).
@@ -74,6 +74,8 @@ required, Thank-you block) is in [reference/shopify.md §4](../reference/shopify
 | Payment whose `transactionId` differs from the charge's | Error log, not applied (Q-TXN-MISMATCH) |
 | Shop uninstalled while a charge is `REQUESTED` | Expiry check can't poll (no Pey key, no webhook secret) → `EXPIRED` with `shop_uninstalled` + `ChargeNeedsAttention` |
 | Shop uninstalled, or refresh token dead, while a charge is `PAID` | `NEEDS_ATTENTION`, no Admin call, no retry loop |
+| Open payers on (demo stack, ADR 015): phone over 3 pushes / 10 min or 5 / day, or shop over 200 / day | `FAILED` (`rate_limited`) before any client or push intent; Thank-you block shows "No se pudo cobrar" |
+| Open payers on, counter store missing or failing | `FAILED` (`limit_unavailable`), no push (fail closed) |
 | Admin token expired (1 h) | Refreshed by `shop_tokens.access_token()`; a network or 5xx refresh failure is retried |
 
 ## Tests
