@@ -1,9 +1,8 @@
 # Review instructions
 
-Review policy for the AI PR reviewer (the GitHub Action in `.github/workflows/pr-review.yml`, or the local adversarial
-subagent in `ship-loop`): what to flag, at what severity, and what to skip. Project rules live in `CLAUDE.md` and
-`.claude/rules/`; this file says how to weigh them. The Action reads this file from `main`, never from the PR, so an
-edit takes effect once merged.
+Review policy for the AI PR reviewer (the local adversarial subagent in `ship-loop`; the GitHub Action reviewer was
+removed on Dec 15, 2026): what to flag, at what severity, and what to skip. Project rules live in `CLAUDE.md` and
+`.claude/rules/`; this file says how to weigh them.
 
 This project moves real money over CoDi with no sandbox. Weigh accordingly.
 
