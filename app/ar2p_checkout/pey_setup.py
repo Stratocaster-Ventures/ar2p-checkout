@@ -108,7 +108,7 @@ def pey_live() -> bool:
 
 def verify_key(key: str) -> None:
     """`GET /transaction/api-key` (moves no money). Raises Problem if Pey refuses the key or fails."""
-    # Imported here: the private `ar2p` library isn't installable in CI (ADR 007); only live stages get here.
+    # Imported here: the `ar2p` library is linked, not installed (ADR 007); only live stages get here.
     from ar2p.pey import PeyClient, PeyError
     from ar2p.pey.client import LIVE_BASE_URL
 

@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-**AR2P Checkout** is a Shopify app (Pey Shopify bounty deliverable; private, keep it separable). It adds
+**AR2P Checkout** is a Shopify app (Pey Shopify bounty deliverable; keep it separable). It adds
 "Pagar con CoDi (pey)" to Shopify checkout as a manual payment method: on `orders/create` we send a CoDi push with
 the **merchant's own** Pey key, and mark the order paid when Pey confirms. It also serves a per-shop UCP endpoint
 (`dev.ar2p.codi_push`) so AI agents can buy through draft orders. It depends one-way on the open core `ar2p`.

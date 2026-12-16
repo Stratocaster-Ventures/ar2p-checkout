@@ -130,7 +130,7 @@ def _finish(item: dict[str, Any], state: str, now: int, error: str | None = None
 
 
 def _client(item: dict[str, Any]) -> Any:
-    from ar2p_checkout import worker  # imports the private `ar2p` library (ADR 007): only when used
+    from ar2p_checkout import worker  # imports the `ar2p` library (not on PyPI yet) (ADR 007): only when used
 
     return worker.pey_client(shops.shop_from_item(item, shops.kms_decrypt))
 

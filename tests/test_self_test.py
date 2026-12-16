@@ -18,7 +18,7 @@ import httpx
 import pytest
 import respx
 
-pytest.importorskip("ar2p.pey", reason="Q-AR2P-DEP: the private `ar2p` library isn't installable here yet")
+pytest.importorskip("ar2p.pey", reason="Q-AR2P-DEP: the `ar2p` library (not on PyPI yet) isn't linked here")
 
 from ar2p_checkout import app_home, self_test, shops
 from tests import test_app_home
