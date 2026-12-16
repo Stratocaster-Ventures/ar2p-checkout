@@ -287,6 +287,8 @@ until you mean it.
 
 ## License
 
+Third-party components and their licenses: [docs/third-party.md](docs/third-party.md).
+
 Proprietary: see `LICENSE`. The open protocol, the Pey client and the agent-side code live in the `ar2p` repo under
 Apache-2.0; this repo is the Shopify app built for the Pey Shopify bounty, kept separate and not open-licensed.
 
