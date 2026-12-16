@@ -10,6 +10,8 @@
 
 [Sitio](https://app.ar2p.dev) · [Video (2:59)](https://youtu.be/nfgsHPYV4xQ) · [Registro de pagos reales](https://github.com/Stratocaster-Ventures/ar2p/blob/main/docs/live-runs.md) · [Handover para pey (cómo operarla mañana)](HANDOVER.md)
 
+> Movido a [Stratocaster-Ventures](https://github.com/Stratocaster-Ventures) el 15 dic 2026 con todo su historial de commits; las discusiones de los PRs anteriores (#1 a #69 en los mensajes de merge) quedan en el repo privado original.
+
 ### Pagos reales ($0.01 MXN, dinero real)
 
 - **#1021** (14 dic 2026): compra normal en la tienda; la página de agradecimiento cambió sola de "Esperando
