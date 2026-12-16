@@ -240,7 +240,7 @@ def prod(
 ) -> dict[str, Any]:
     """A stage that may reach live Pey: prod, or dev with PEY_LIVE=1 (ADR 010). The base URL is fake."""
     pytest.importorskip(
-        "ar2p.pey", reason="Q-AR2P-DEP: the private `ar2p` library isn't installable here yet"
+        "ar2p.pey", reason="Q-AR2P-DEP: the `ar2p` library (not on PyPI yet) isn't linked here"
     )
     stage, live = request.param
     monkeypatch.setenv("STAGE", stage)

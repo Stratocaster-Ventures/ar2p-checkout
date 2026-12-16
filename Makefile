@@ -1,7 +1,7 @@
 # One entry point for humans, agents and CI. `make check` is the gate before every PR.
 .PHONY: ar2p-link install check lint fmt typecheck test synth up down secrets
 
-# Q-AR2P-DEP (ADR 007): the private `ar2p` library joins only when `vendor/ar2p` exists (`make ar2p-link`).
+# Q-AR2P-DEP (ADR 007): the `ar2p` library (not on PyPI yet) joins only when `vendor/ar2p` exists (`make ar2p-link`).
 # --frozen: never re-resolve, so a checkout without `vendor/ar2p` (CI) still runs.
 AR2P_GROUP := $(if $(wildcard vendor/ar2p/pyproject.toml),--group ar2p,)
 UV := uv run --all-packages --frozen $(AR2P_GROUP)

@@ -51,7 +51,7 @@ Pricing and availability are returned in {{ agents.currency }}.
 
 def handler_id(shop: str) -> str:
     """This shop's `dev.ar2p.codi_push` instance id. Same rule as `ucp/common.py::handler_id`, which app home
-    can't import (it pulls in the private `ar2p` library, not installable in CI)."""
+    can't import (it pulls in the `ar2p` library, not on PyPI yet: CI links it with `make ar2p-link`)."""
     return "codi_push_" + re.sub(r"[^a-z0-9]", "_", shop.split(".", 1)[0].lower())
 
 

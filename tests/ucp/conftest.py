@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-pytest.importorskip("ar2p.pey", reason="Q-AR2P-DEP: the private `ar2p` library isn't installable here yet")
+pytest.importorskip("ar2p.pey", reason="Q-AR2P-DEP: the `ar2p` library (not on PyPI yet) isn't linked here")
 
 import boto3
 import jwt

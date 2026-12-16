@@ -1,4 +1,4 @@
-"""Session guard: in CI the private `ar2p` library must be present (Q-AR2P-DEP, ADR 007).
+"""Session guard: in CI the `ar2p` library (not on PyPI yet) must be present (Q-AR2P-DEP, ADR 007).
 
 Several packages `importorskip("ar2p.pey")` so a local checkout without `make ar2p-link` still runs. In CI
 that skip would hide the money-path tests, so it fails the run instead.

@@ -21,8 +21,8 @@ dev = [
   "moto[dynamodb,sqs]>=5",
   "jsonschema>=4.23",  # UCP response validation against the vendored 2026-08-25 schemas
 ]
-# Q-AR2P-DEP: `ar2p` is private and unreleased. Locally `vendor/ar2p` is a gitignored symlink to an `ar2p`
-# checkout (`make ar2p-link`; CI does the same with a deploy key), so this group is opt-in (ADR 007).
+# Q-AR2P-DEP: `ar2p` is public but not on PyPI yet. Locally `vendor/ar2p` is a gitignored symlink to an `ar2p`
+# checkout (`make ar2p-link`; CI checks out Stratocaster-Ventures/ar2p and does the same), so this group is opt-in (ADR 007).
 ar2p = ["ar2p"]
 
 [tool.uv.sources]

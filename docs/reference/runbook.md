@@ -414,20 +414,15 @@ The shop is `ACTIVE` again (reinstalled after the uninstall that triggered `shop
 Check `installedAt` / `uninstalledAt` on the `Shops` row. If the merchant is really using the app again, keep the data
 and note it (Q-GDPR-REINSTALL). If not, delete the shop's rows by hand (§8.2) within the 30 days.
 
-## 9. When `ar2p` goes public
+## 9. `ar2p` is public (Dec 15, 2026)
 
-`ar2p` is private today, so CI reads it with a deploy key and the docs call it private (Q-AR2P-DEP,
-[ADR 007](../adr/007-ar2p-local-path-dependency.md)). Right after `Stratocaster-Ventures/ar2p` is made public:
+`ar2p` moved to `Stratocaster-Ventures/ar2p` and became public on Dec 15, 2026 (Q-AR2P-DEP,
+[ADR 007](../adr/007-ar2p-local-path-dependency.md)). What changed here:
 
-- [x] (Dec 15, with the move to Stratocaster-Ventures) `.github/workflows/ci.yml`: drop the `ssh-key: ${{ secrets.AR2P_DEPLOY_KEY }}` line from the `ar2p` checkout
-      (fork PRs get no secrets, so CI fails for outside contributors until then).
-- [ ] Delete the deploy key from `ar2p` (Settings → Deploy keys) and the `AR2P_DEPLOY_KEY` secret from this repo.
-- [ ] Reword "`ar2p` is private" to "the `ar2p` library, not on PyPI yet" in `Makefile`, `pyproject.toml`,
-      `.github/workflows/ci.yml`, `tests/conftest.py`, the `importorskip` reasons (`tests/payment/conftest.py`,
-      `tests/ucp/conftest.py`, `tests/test_self_test.py`, `tests/test_pey_setup.py`),
-      `app/ar2p_checkout/pey_setup.py`, `app/ar2p_checkout/self_test.py`, ADR 007 and open-questions C7 /
-      Q-AR2P-DEP.
-- [ ] Pin `ar2p` to a git tag instead of `main` (Q-AR2P-DEP).
-- [ ] Rerun CI on `main` in both repos.
-- [ ] Settings → Actions → General → "Require approval for all outside collaborators"; Settings → Code security →
-      turn on Private vulnerability reporting (`SECURITY.md` points to it).
+- `.github/workflows/ci.yml` checks out `Stratocaster-Ventures/ar2p` without a deploy key, so CI also works for
+  outside contributors. There is no `AR2P_DEPLOY_KEY` secret and no deploy key on `ar2p`.
+- `Makefile`, `pyproject.toml`, `tests/conftest.py`, the `importorskip` reasons and the app comments call it "the
+  `ar2p` library (not on PyPI yet)".
+- CI reads `ar2p` at `main`. Pinning it to a release tag is open in Q-AR2P-DEP, for when `ar2p` publishes releases.
+- Repository settings to keep: Actions → "Require approval for all outside collaborators"; Code security → Private
+  vulnerability reporting (`SECURITY.md` points to it).
