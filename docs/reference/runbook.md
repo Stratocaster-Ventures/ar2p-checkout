@@ -417,9 +417,9 @@ and note it (Q-GDPR-REINSTALL). If not, delete the shop's rows by hand (§8.2) w
 ## 9. When `ar2p` goes public
 
 `ar2p` is private today, so CI reads it with a deploy key and the docs call it private (Q-AR2P-DEP,
-[ADR 007](../adr/007-ar2p-local-path-dependency.md)). Right after `JoseCToscano/ar2p` is made public:
+[ADR 007](../adr/007-ar2p-local-path-dependency.md)). Right after `Stratocaster-Ventures/ar2p` is made public:
 
-- [ ] `.github/workflows/ci.yml`: drop the `ssh-key: ${{ secrets.AR2P_DEPLOY_KEY }}` line from the `ar2p` checkout
+- [x] (Dec 15, with the move to Stratocaster-Ventures) `.github/workflows/ci.yml`: drop the `ssh-key: ${{ secrets.AR2P_DEPLOY_KEY }}` line from the `ar2p` checkout
       (fork PRs get no secrets, so CI fails for outside contributors until then).
 - [ ] Delete the deploy key from `ar2p` (Settings → Deploy keys) and the `AR2P_DEPLOY_KEY` secret from this repo.
 - [ ] Reword "`ar2p` is private" to "the `ar2p` library, not on PyPI yet" in `Makefile`, `pyproject.toml`,

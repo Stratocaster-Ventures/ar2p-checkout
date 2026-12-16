@@ -1,6 +1,6 @@
 # AR2P Checkout
 
-[![CI](https://github.com/JoseCToscano/ar2p-checkout/actions/workflows/ci.yml/badge.svg)](https://github.com/JoseCToscano/ar2p-checkout/actions/workflows/ci.yml)
+[![CI](https://github.com/Stratocaster-Ventures/ar2p-checkout/actions/workflows/ci.yml/badge.svg)](https://github.com/Stratocaster-Ventures/ar2p-checkout/actions/workflows/ci.yml)
 
 **Cualquier tienda Shopify en México cobra con CoDi, y el pedido se marca pagado solo.**<br>
 *Any Shopify store in Mexico gets paid with CoDi, and the order marks itself paid.*
@@ -8,7 +8,9 @@
 ![El pedido #1021 pasa de "Esperando aprobación" a "Pagado"](docs/img/pagado-1021.gif)<br>
 <sub>Grabación real · pedido #1021 · $0.01 · 14 dic 2026</sub>
 
-[Sitio](https://app.ar2p.dev) · [Video (2:59)](https://youtu.be/nfgsHPYV4xQ) · [Registro de pagos reales](https://github.com/JoseCToscano/ar2p/blob/main/docs/live-runs.md) · [Handover para pey (cómo operarla mañana)](HANDOVER.md)
+[Sitio](https://app.ar2p.dev) · [Video (2:59)](https://youtu.be/nfgsHPYV4xQ) · [Registro de pagos reales](https://github.com/Stratocaster-Ventures/ar2p/blob/main/docs/live-runs.md) · [Handover para pey (cómo operarla mañana)](HANDOVER.md)
+
+> Movido a [Stratocaster-Ventures](https://github.com/Stratocaster-Ventures) el 15 dic 2026 con todo su historial de commits; las discusiones de los PRs anteriores (#1 a #69 en los mensajes de merge) quedan en el repo privado original.
 
 ### Pagos reales ($0.01 MXN, dinero real)
 
@@ -150,7 +152,7 @@ turn **Pagado** live ([thank-you-extension.md](docs/features/thank-you-extension
 
 AI agents reach the same checkout: any agent that speaks UCP can build the cart and hand the buyer the checkout
 link, and agents with the AR2P MCP server can pay in the chat
-([standards in the `ar2p` repo](https://github.com/JoseCToscano/ar2p/blob/main/docs/standards.md)).
+([standards in the `ar2p` repo](https://github.com/Stratocaster-Ventures/ar2p/blob/main/docs/standards.md)).
 
 ### Troubleshooting
 
@@ -197,7 +199,7 @@ sequenceDiagram
 ```
 
 Run it yourself, offline (DynamoDB Local, the `ar2p` Pey simulator, a mocked Shopify Admin; no AWS account, no
-real Pey, no real money). It needs a checkout of the [`ar2p` repo](https://github.com/JoseCToscano/ar2p) and Docker:
+real Pey, no real money). It needs a checkout of the [`ar2p` repo](https://github.com/Stratocaster-Ventures/ar2p) and Docker:
 
 ```sh
 make up                                   # DynamoDB Local on :8000
@@ -223,7 +225,7 @@ Planned, not built yet (each feature doc's **Status** row is the source of truth
 ## For developers
 
 ```sh
-git clone https://github.com/JoseCToscano/ar2p ../ar2p   # the Pey client, webhooks and simulator live there
+git clone https://github.com/Stratocaster-Ventures/ar2p ../ar2p   # the Pey client, webhooks and simulator live there
 make ar2p-link AR2P=../ar2p   # symlinks vendor/ar2p and syncs the `ar2p` dependency group
 make install   # needs uv, lefthook, gitleaks, Node 22 (for the CDK CLI), Docker
 make up        # DynamoDB Local + Pey API mock (never the live Pey API); before check, or its DynamoDB Local tests skip
@@ -249,7 +251,7 @@ with a dev store, your own pey API key, Shopify CLI (`npm install -g @shopify/cl
 `ar2p` repo next to this one. Full guide: [docs/reference/self-host.md](docs/reference/self-host.md).
 
 ```sh
-git clone https://github.com/JoseCToscano/ar2p && git clone https://github.com/JoseCToscano/ar2p-checkout
+git clone https://github.com/Stratocaster-Ventures/ar2p && git clone https://github.com/Stratocaster-Ventures/ar2p-checkout
 cd ar2p-checkout && make ar2p-link AR2P=../ar2p && make install
 
 # 1. Create your app in the Dev Dashboard (choose "Create a new app"); note its client id

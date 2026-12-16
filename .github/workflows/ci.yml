@@ -33,15 +33,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      # Q-AR2P-DEP (ADR 007): the private `ar2p` library, read with a read-only deploy key and linked the same
-      # way as locally. Under gitignored vendor/, so ruff and gitleaks don't scan it. tests/conftest.py fails
-      # the run if it's missing, so the money-path tests can't silently skip here.
+      # Q-AR2P-DEP (ADR 007): the public `ar2p` library (not on PyPI yet), linked the same way as locally. Under
+      # gitignored vendor/, so ruff and gitleaks don't scan it. tests/conftest.py fails the run if it's missing,
+      # so the money-path tests can't silently skip here.
       - uses: actions/checkout@v4
         with:
-          repository: JoseCToscano/ar2p
+          repository: Stratocaster-Ventures/ar2p
           ref: main
           path: vendor/ar2p-src
-          ssh-key: ${{ secrets.AR2P_DEPLOY_KEY }}
           persist-credentials: false
       - run: make ar2p-link AR2P="$GITHUB_WORKSPACE/vendor/ar2p-src"
       - run: make lint
@@ -69,11 +68,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read  # gitleaks-action lists the PR's commits through the API
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # The gitleaks CLI (MIT) over the full history: the gitleaks Action needs a paid license on org-owned repos.
+      - run: |
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz | tar -xz gitleaks
+          ./gitleaks git --redact --no-banner .
