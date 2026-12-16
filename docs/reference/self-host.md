@@ -11,7 +11,7 @@ charges, switching Pey modes) are in the [runbook](runbook.md).
 
 ## 1. How it depends on `ar2p`
 
-This app depends one way on the open core [`ar2p`](https://github.com/JoseCToscano/ar2p):
+This app depends one way on the open core [`ar2p`](https://github.com/Stratocaster-Ventures/ar2p):
 
 - **Build time.** The Pey client, Standard Webhooks verification and the Pey simulator are the `ar2p` Python
   library. It isn't on PyPI yet, so `make ar2p-link` symlinks `vendor/ar2p` to a local `ar2p` checkout, and
@@ -31,13 +31,13 @@ This app depends one way on the open core [`ar2p`](https://github.com/JoseCTosca
 - A **Shopify Partner account** and an app in the **Dev Dashboard**, with a dev store to install it on.
 - A **pey account** with CoDi enabled and an API key per store (request access from pey). Merchants paste their
   own key in the app home; it never goes in deploy config.
-- For the agent path: a deployed `ar2p` platform ([its self-host guide](https://github.com/JoseCToscano/ar2p/blob/main/docs/reference/self-host.md)).
+- For the agent path: a deployed `ar2p` platform ([its self-host guide](https://github.com/Stratocaster-Ventures/ar2p/blob/main/docs/reference/self-host.md)).
 
 ## 3. Clone, install, check
 
 ```sh
-git clone https://github.com/JoseCToscano/ar2p
-git clone https://github.com/JoseCToscano/ar2p-checkout
+git clone https://github.com/Stratocaster-Ventures/ar2p
+git clone https://github.com/Stratocaster-Ventures/ar2p-checkout
 cd ar2p-checkout
 make ar2p-link AR2P=../ar2p   # symlinks vendor/ar2p and syncs the `ar2p` dependency group
 make install                  # uv sync + lefthook hooks
@@ -115,5 +115,5 @@ host.
 - Point `shopify.app.toml` at the stack outputs and `shopify app deploy` (§4).
 - Register the store with the platform so the MCP server lists it: `ar2p`'s `scripts/register_merchant.py` with the
   store's profile URL (`UcpProfileUrlTemplate` output with the shop's `shopKey`). See `ar2p`'s
-  [mcp-server.md §7](https://github.com/JoseCToscano/ar2p/blob/main/docs/features/mcp-server.md#7-merchant-registry).
+  [mcp-server.md §7](https://github.com/Stratocaster-Ventures/ar2p/blob/main/docs/features/mcp-server.md#7-merchant-registry).
 - Check what's running: `aws cloudformation describe-stacks --stack-name AR2PCheckoutApp-<stage> --query 'Stacks[0].Tags'`.

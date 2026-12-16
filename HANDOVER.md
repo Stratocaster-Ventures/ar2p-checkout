@@ -60,8 +60,8 @@ Prereqs: AWS CLI with a profile for your account, Node 22 (CDK CLI and Shopify C
 
 ```sh
 # 1. Both repos side by side (deploy_clean.sh expects ../ar2p by default)
-git clone https://github.com/JoseCToscano/ar2p
-git clone https://github.com/JoseCToscano/ar2p-checkout && cd ar2p-checkout
+git clone https://github.com/Stratocaster-Ventures/ar2p
+git clone https://github.com/Stratocaster-Ventures/ar2p-checkout && cd ar2p-checkout
 make ar2p-link AR2P=../ar2p && make install && make check   # check = lint, types, tests, cdk synth
 
 # 2. AWS credentials, then bootstrap CDK once per account/Region
