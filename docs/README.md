@@ -17,6 +17,7 @@ Keeping them current is part of every PR: `.claude/rules/docs.md`.
 | Use a Shopify field, scope, topic or mutation | [reference/shopify.md](reference/shopify.md) (pinned `2026-10`) |
 | Deploy your own copy (AWS, Shopify app, context flags) | [reference/self-host.md](reference/self-host.md) |
 | Operate a stage: alarms, DLQ, stuck charges, secret rotation, disabling payments, refunds | [reference/runbook.md](reference/runbook.md) |
+| Third-party components and licenses (hackathon declaration) | [third-party.md](third-party.md) |
 | Write or run tests | [reference/testing.md](reference/testing.md), `.claude/rules/testing.md` |
 | Check what a PR owes beyond code | [conventions/definition-of-done.md](conventions/definition-of-done.md) |
 | Find an unknown or a known contradiction | [open-questions.md](open-questions.md) |
